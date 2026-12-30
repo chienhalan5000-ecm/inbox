@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs the tests in containers; needs Docker only. From any directory:
-#   test/run.sh up             start PostgreSQL, Kafka and Go, download the modules
-#   test/run.sh check          format, vet, staticcheck, go.mod, known vulnerabilities, released migrations are unchanged
+#   test/run.sh up             start PostgreSQL, Kafka, Go and Node.js, download the modules and packages
+#   test/run.sh check          format, vet, staticcheck, go.mod, known vulnerabilities, and all of the npm package
 #   test/run.sh go <args>      the go command, for example: go test -race ./...
 #   test/run.sh tidy           go mod tidy, with access to go-platform; the folder must belong to user 10001
+#   test/run.sh npm <args>     npm, for example: npm run format
 #   test/run.sh down           remove exactly what "up" created
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -25,15 +26,33 @@ download() {
     "$@"' sh "$@"
 }
 platform_key=${GO_PLATFORM_KEY:-}
-unset GO_PLATFORM_KEY # no other command here gets it
+npm_token=${NODE_AUTH_TOKEN:-}
+unset GO_PLATFORM_KEY NODE_AUTH_TOKEN # no other command here gets them
+
+# A new database as the platform makes it for a service, with the table of this package and one of the sample service.
+sample_database() {
+  local url="postgres://sample_ROLE:$TEST_PG_PASSWORD@postgres:5432/sample_db?sslmode=disable"
+  export APP_DATABASE_URL=${url/ROLE/app}
+  { printf "\\set password '%s'\n" "$TEST_PG_PASSWORD"; cat test/sample.sql; } |
+    docker exec -i inbox-test-postgres-1 psql -qX -v ON_ERROR_STOP=1
+  DATABASE_URL=${url/ROLE/migrate} docker exec -e DATABASE_URL inbox-test-go-1 sh migrate.sh
+}
 
 case "${1:-}" in
 up)
   dc up -d --build --wait
   download go mod download
+  printf '%s' "${npm_token:-$(cat /opt/ecm/secrets/github_packages_read)}" |
+    docker exec -i inbox-test-node-1 sh -c 'NODE_AUTH_TOKEN=$(cat) exec npm ci'
   # The password goes through stdin so it does not show in the process list of the host.
   printf 'SCRAM-SHA-512=[password=%s]' "$TEST_KAFKA_PASSWORD" | docker exec -i inbox-test-kafka-1 sh -c \
-    '/opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9091 --alter --entity-type users --entity-name search --add-config "$(cat)"'
+    '/opt/kafka/bin/kafka-configs.sh --bootstrap-server localhost:9091 --alter --entity-type users --entity-name sample --add-config "$(cat)"'
+  # The same rights as on the platform (infra/compose/tools/model.py), for a service with the name sample.
+  acl() { docker exec inbox-test-kafka-1 /opt/kafka/bin/kafka-acls.sh --bootstrap-server localhost:9091 \
+    --add --allow-principal User:sample "$@" >/dev/null; }
+  acl --operation Read --topic other. --resource-pattern-type prefixed
+  acl --operation Write --topic sample.dlq
+  acl --operation Read --group sample. --resource-pattern-type prefixed
   ;;
 check)
   unformatted=$(in_go gofmt -l .)
@@ -42,9 +61,15 @@ check)
   in_go go mod tidy -diff
   in_go go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
   in_go go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+  sample_database
+  docker exec -e APP_DATABASE_URL inbox-test-node-1 npm run check
   ;;
 go)
   in_go "$@"
+  ;;
+npm)
+  sample_database
+  docker exec -e APP_DATABASE_URL inbox-test-node-1 "$@"
   ;;
 tidy) # adds what a new import needs; the only other command that may read the private repo
   download go mod tidy
@@ -54,7 +79,7 @@ down)
   rm -rf .run
   ;;
 *)
-  sed -n '2,7s/^# *//p' "$0" >&2
+  sed -n '2,8s/^# *//p' "$0" >&2
   exit 2
   ;;
 esac

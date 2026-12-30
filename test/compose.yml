@@ -22,17 +22,18 @@ services:
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
-      # ADMIN is for the tests only. PROXY is what a consumer uses: SASL and ACLs like the platform, but it advertises the
-      # test container, where the tests run a TCP proxy they can cut.
-      KAFKA_LISTENERS: CONTROLLER://localhost:9093,ADMIN://:9091,PROXY://:9094
-      KAFKA_ADVERTISED_LISTENERS: ADMIN://kafka:9091,PROXY://go:9094
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,ADMIN:PLAINTEXT,PROXY:SASL_PLAINTEXT
+      # ADMIN is for the tests only. SASL is what a consumer uses, with ACLs like the platform. PROXY is the same but advertises
+      # the Go container, where the tests run a TCP proxy they can cut.
+      KAFKA_LISTENERS: CONTROLLER://localhost:9093,ADMIN://:9091,SASL://:9092,PROXY://:9094
+      KAFKA_ADVERTISED_LISTENERS: ADMIN://kafka:9091,SASL://kafka:9092,PROXY://go:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,ADMIN:PLAINTEXT,SASL:SASL_PLAINTEXT,PROXY:SASL_PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: ADMIN
       KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-512
+      KAFKA_LISTENER_NAME_SASL_SCRAM___SHA___512_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
       KAFKA_LISTENER_NAME_PROXY_SCRAM___SHA___512_SASL_JAAS_CONFIG: org.apache.kafka.common.security.scram.ScramLoginModule required;
       KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
       KAFKA_SUPER_USERS: User:ANONYMOUS
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
@@ -40,7 +41,7 @@ services:
       KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
     mem_limit: 1g
     healthcheck:
-      test: [CMD, nc, -z, 127.0.0.1, "9091"]
+      test: [CMD, nc, -z, 127.0.0.1, '9091']
       interval: 2s
       retries: 60
 
@@ -69,7 +70,20 @@ services:
       - ..:/src
       - go:/go
     mem_limit: 4g
-    healthcheck: {test: [CMD, go, version], interval: 30s, start_period: 30s, start_interval: 1s}
+    healthcheck: { test: [CMD, go, version], interval: 30s, start_period: 30s, start_interval: 1s }
+
+  node:
+    image: node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
+    user: '10001:10001'
+    command: [sleep, infinity]
+    init: true
+    working_dir: /src
+    environment:
+      HOME: /tmp
+      TEST_KAFKA_PASSWORD: ${TEST_KAFKA_PASSWORD:?}
+      npm_config_update_notifier: 'false'
+    volumes: [..:/src]
+    mem_limit: 2g
 
 volumes:
   pgdata:
