@@ -1,9 +1,15 @@
+import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { after, before, beforeEach, test } from 'node:test';
+import { after, afterEach, before, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { EventConsumer, type Handler, StoreUnavailable, Unreadable } from '@chienhalan5000-ecm/inbox';
 import { Database } from '@chienhalan5000-ecm/nest-platform/database';
+import { Proxy } from '@chienhalan5000-ecm/nest-platform/testing/database';
+import { NestFactory } from '@nestjs/core';
+import { type Meter, metrics, propagation, SpanStatusCode, trace } from '@opentelemetry/api';
+import { W3CTraceContextPropagator } from '@opentelemetry/core';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { Admin, Consumer, MessagesStreamModes, Producer } from '@platformatic/kafka';
 import { sql } from 'kysely';
 
@@ -16,21 +22,49 @@ const producer = new Producer(plain);
 const database = new Database<object>(process.env.APP_DATABASE_URL!);
 let topic: string;
 
-type Sent = { key: string; id?: string; type?: string; version?: number; value?: string; partition?: number };
+// What a service would send out: log lines, spans, and how often each counter was raised.
+let logs: string[];
+let counts: Record<string, number>;
+const write = (...line: unknown[]) => void logs.push(JSON.stringify(line));
+const logger = { log: write, warn: write, error: write, fatal: write };
+metrics.setGlobalMeterProvider({
+  getMeter: () =>
+    ({
+      createCounter: (name: string) => ({ add: () => (counts[name] = (counts[name] ?? 0) + 1) }),
+    }) as unknown as Meter,
+});
+const spans = new InMemorySpanExporter();
+trace.setGlobalTracerProvider(new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter: spans })] }));
+propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+
+/** How often an event waited for an outage. An event with an error of its own is a dead letter after 5 attempts. */
+const waits = () => logs.filter((line) => line.includes('Event waits for an outage')).length;
+
+type Sent = {
+  key: string;
+  id?: string;
+  type?: string;
+  version?: number;
+  value?: string;
+  partition?: number;
+  headers?: Record<string, string>;
+};
 
 async function publish(...events: Sent[]): Promise<void> {
-  const messages = events.map(({ key, id = randomUUID(), type = 'other.made', version = 1, value, partition = 0 }) => ({
-    topic,
-    partition,
-    key: Buffer.from(key),
-    value: Buffer.from(value ?? JSON.stringify({ key, version, phone: canary })),
-    headers: new Map(
-      Object.entries({ event_id: id, type, version: String(version) }).map(([k, v]) => [
-        Buffer.from(k),
-        Buffer.from(v),
-      ]),
-    ),
-  }));
+  const messages = events.map(
+    ({ key, id = randomUUID(), type = 'other.made', version = 1, value, partition = 0, headers }) => ({
+      topic,
+      partition,
+      key: Buffer.from(key),
+      value: Buffer.from(value ?? JSON.stringify({ key, version, phone: canary })),
+      headers: new Map(
+        Object.entries({ event_id: id, type, version: String(version), ...headers }).map(([k, v]) => [
+          Buffer.from(k),
+          Buffer.from(v),
+        ]),
+      ),
+    }),
+  );
   await producer.send({ messages });
 }
 
@@ -40,22 +74,24 @@ const store: Handler<object> = async (transaction, { payload }) => {
   return true;
 };
 
-/** Runs a consumer with this handler while `work` runs. */
-async function consuming(handler: Handler<object>, work: () => Promise<void>): Promise<void> {
-  const consumer = new EventConsumer({
-    brokers: ['kafka:9092'],
-    username: 'sample',
-    password: process.env.TEST_KAFKA_PASSWORD!,
-    service: 'sample',
-    topics: [topic],
-    handlers: { 'other.made': handler },
-    database,
-  });
-  consumer.onApplicationBootstrap();
+/** Runs a consumer with this handler while `work` runs, started and stopped by Nest as in the worker of a service. */
+async function consuming(handler: Handler<object>, work: () => Promise<void>, db = database): Promise<void> {
+  const useFactory = () =>
+    new EventConsumer({
+      brokers: ['kafka:9092'],
+      username: 'sample',
+      password: process.env.TEST_KAFKA_PASSWORD!,
+      service: 'sample',
+      topics: [topic],
+      handlers: { 'other.made': handler },
+      database: db,
+    });
+  const worker = { module: class Worker {}, providers: [{ provide: EventConsumer, useFactory }] };
+  const app = await NestFactory.createApplicationContext(worker, { logger });
   try {
     await work();
   } finally {
-    await consumer.beforeApplicationShutdown();
+    await app.close();
   }
 }
 
@@ -92,8 +128,16 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  logs = [];
+  counts = {};
+  spans.reset();
   topic = `other.${randomUUID()}`;
   await admin.createTopics({ topics: [topic], partitions: 2, replicas: 1 });
+});
+
+afterEach(() => {
+  assert.ok(!logs.join().includes(canary), 'the payload is in the log');
+  assert.ok(!logs.join().includes('cannot go on'), logs.join('\n'));
 });
 
 after(async () => {
@@ -105,9 +149,11 @@ after(async () => {
 test('an event that comes twice is stored once', async () => {
   const key = randomUUID();
   const id = randomUUID();
-  await publish({ key, id }, { key, id }, { key, version: 2 });
+  // The third has a type that this service does not handle.
+  await publish({ key, id }, { key, id }, { key, type: 'constructor' }, { key, version: 2 });
   await consuming(store, () => until('the last event', async () => (await stored(key)).includes(2)));
   assert.deepEqual(await stored(key), [1, 2]);
+  assert.deepEqual(counts, { 'ecm.consumer.applied': 2, 'ecm.consumer.duplicate': 1, 'ecm.consumer.unknown': 1 });
 });
 
 test('a failing event is tried again, in order, and another partition goes on', async () => {
@@ -138,17 +184,18 @@ test('an event that cannot be handled goes to the dead-letter topic as it is, an
     if (version === 1) throw new Unreadable('payload: does not fit the schema');
     return store(transaction, event);
   };
-  // refused by the handler; refused by a constraint; no JSON; no id; good
+  // refused by the handler; refused by a constraint; no JSON; no id; no type; no version; good
   const broken = `{"phone":"${canary}`;
-  await publish({ key }, { key, version: 1000 }, { key, value: broken }, { key, id: canary }, { key, version: 2 });
+  await publish({ key }, { key, version: 1000 }, { key, value: broken }, { key, id: canary }, { key, type: '' });
+  await publish({ key, version: 0 }, { key, version: 2 });
   await consuming(strict, () => until('the good event', async () => (await stored(key)).length === 1));
   assert.deepEqual(await stored(key), [2]);
   assert.deepEqual([attempts.get(1), attempts.get(1000)], [1, 5]);
   const letters = await deadLetters();
-  assert.equal(letters.length, 4);
+  assert.equal(letters.length, 6);
   assert.deepEqual(
     letters.map((letter) => letter.headers.dlq_offset),
-    ['0', '1', '2', '3'],
+    ['0', '1', '2', '3', '4', '5'],
   );
   assert.match(letters[0]!.headers.dlq_reason!, /does not fit the schema/);
   assert.match(letters[1]!.headers.dlq_reason!, /code 23514/);
@@ -167,4 +214,145 @@ test('an outage of a store makes the event wait, longer than all attempts for a 
   await consuming(away, () => until('the event', async () => (await stored(key)).length === 1, 40_000));
   assert.equal(attempts, 8);
   assert.deepEqual(await deadLetters(), []);
+});
+
+test('an event waits while PostgreSQL does not answer, and is stored once when its COMMIT had no answer', async () => {
+  const proxy = await Proxy.start();
+  const through = new Database<object>(proxy.url(process.env.APP_DATABASE_URL!));
+  const key = randomUUID();
+  await publish({ key }, { key, version: 2 });
+  proxy.freezeAt('commit');
+  const work = async () => {
+    await until('more attempts than a bad event gets', () => waits() > 5, 60_000);
+    proxy.thaw();
+    await until('the second event', async () => (await stored(key)).includes(2));
+  };
+  await consuming(store, work, through);
+  assert.deepEqual(await stored(key), [1, 2]);
+  assert.equal(counts['ecm.consumer.duplicate'], 1, 'the COMMIT without an answer was carried out');
+  assert.deepEqual(await deadLetters(), []);
+  await through.destroy();
+  proxy.stop();
+});
+
+test('a bad event waits while the dead-letter topic is missing', async () => {
+  const key = randomUUID();
+  await admin.deleteTopics({ topics: ['sample.dlq'] });
+  await publish({ key, value: 'no JSON' }, { key, version: 2 });
+  await consuming(store, async () => {
+    await until('the bad event', () => logs.join().includes('Event goes to the dead-letter topic'));
+    await sleep(3_000);
+    assert.deepEqual(await stored(key), [], 'the bad event was skipped');
+    await admin.createTopics({ topics: ['sample.dlq'], partitions: 1, replicas: 1 });
+    await until('the good event', async () => (await stored(key)).length === 1);
+  });
+  assert.deepEqual(
+    (await deadLetters()).map((letter) => letter.value),
+    ['no JSON'],
+  );
+});
+
+test('a stop lets the running event end, and the next consumer goes on after it', async () => {
+  const key = randomUUID();
+  const handled: number[] = [];
+  const slow: Handler<object> = async (transaction, event) => {
+    handled.push((event.payload as { version: number }).version);
+    await sleep(1_000);
+    return store(transaction, event);
+  };
+  await publish({ key }, { key, version: 2 }, { key, version: 3 });
+  await consuming(slow, () => until('the first event', () => handled.length === 1));
+  assert.deepEqual(await stored(key), [1]);
+  await consuming(slow, () => until('all events', async () => (await stored(key)).length === 3));
+  assert.deepEqual(handled, [1, 2, 3]);
+});
+
+test('a stop does not wait for an outage to end, and the event comes again', async () => {
+  const key = randomUUID();
+  let away = true;
+  const handler: Handler<object> = async (transaction, event) => {
+    if (away) throw new StoreUnavailable('MongoDB');
+    return store(transaction, event);
+  };
+  await publish({ key });
+  let stopped = 0;
+  await consuming(handler, async () => {
+    await until('a pause of at least 2.5 seconds', () => waits() === 6, 40_000);
+    stopped = performance.now();
+  });
+  assert.ok(performance.now() - stopped < 2_000, 'the stop waited for the pause');
+  away = false;
+  await consuming(handler, () => until('the event', async () => (await stored(key)).length === 1));
+  assert.deepEqual(await deadLetters(), []);
+});
+
+test('a second consumer joins and the first one leaves, without a lost, repeated or misplaced event', async () => {
+  const keys = [randomUUID(), randomUUID()];
+  const versions = Array.from({ length: 200 }, (_, i) => i + 1);
+  await publish(...keys.flatMap((key, partition) => versions.map((version) => ({ key, version, partition }))));
+  let [first, second] = [0, 0];
+  const slow =
+    (count: () => void): Handler<object> =>
+    async (transaction, event) => {
+      count();
+      await sleep(20);
+      return store(transaction, event);
+    };
+  const last = async () => (await Promise.all(keys.map(stored))).every((all) => all.includes(200));
+  let joined!: Promise<void>;
+  await consuming(
+    slow(() => first++),
+    async () => {
+      await until('the first consumer', () => first > 0);
+      joined = consuming(
+        slow(() => second++),
+        () => until('the last events', last, 40_000),
+      );
+      await until('the second consumer', () => second > 0);
+    },
+  );
+  assert.equal(await last(), false, 'the first consumer left too late to prove anything');
+  await joined;
+  assert.deepEqual(await Promise.all(keys.map(stored)), [versions, versions]);
+});
+
+test('a partition that waits with 40 MB does not stop the other one, and catches up in order', async () => {
+  const [key, other] = [randomUUID(), randomUUID()];
+  const versions = Array.from({ length: 45 }, (_, i) => i + 1);
+  for (const version of versions) {
+    await publish({ key, version, value: JSON.stringify({ key, version, text: 'x'.repeat(900_000) }) });
+  }
+  let away = true;
+  const handler: Handler<object> = async (transaction, event) => {
+    if (away && (event.payload as { key: string }).key === key) throw new StoreUnavailable('MongoDB');
+    return store(transaction, event);
+  };
+  await consuming(handler, async () => {
+    await until('the first event', () => waits() > 0);
+    await sleep(5_000); // enough to read all 40 MB, more than the consumer may hold
+    await publish({ key: other, partition: 1 });
+    await until('the other partition', async () => (await stored(other)).length === 1, 5_000);
+    away = false;
+    await until('the waiting events', async () => (await stored(key)).length === 45, 40_000);
+  });
+  assert.deepEqual(await stored(key), versions);
+});
+
+test('continues the trace of the event, and an error there does not quote the payload', async () => {
+  const [key, traceId, parent] = [randomUUID(), 'a'.repeat(32), 'b'.repeat(16)];
+  let attempts = 0;
+  const flaky: Handler<object> = async (transaction, event) => {
+    if (++attempts === 1) throw new Error(canary);
+    return store(transaction, event);
+  };
+  await publish({ key, headers: { traceparent: `00-${traceId}-${parent}-01` } });
+  await consuming(flaky, () => until('the event', async () => (await stored(key)).length === 1));
+  const found = spans.getFinishedSpans();
+  assert.deepEqual(
+    found.map((span) => [span.name, span.spanContext().traceId, span.parentSpanContext?.spanId, span.status.code]),
+    [SpanStatusCode.ERROR, SpanStatusCode.UNSET].map((code) => [`process ${topic}`, traceId, parent, code]),
+  );
+  assert.ok(
+    !JSON.stringify(found.map(({ attributes, events, status }) => [attributes, events, status])).includes(canary),
+  );
 });

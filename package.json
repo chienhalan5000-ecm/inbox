@@ -26,7 +26,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "format": "prettier --write package.json 'src/*.ts' 'test/*.ts'",
-    "test": "npm run build && node --test --test-timeout=60000 'test/*.test.ts'",
+    "test": "npm run build && node --test --test-timeout=180000 'test/*.test.ts'",
     "check": "prettier --check package.json 'src/*.ts' 'test/*.ts' && npm run build && oxlint --type-aware --deny-warnings src test && tsc && npm test"
   },
   "prettier": {
@@ -48,6 +48,8 @@
     "@nestjs/core": "12.7.6",
     "@nestjs/platform-node": "12.7.6",
     "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/core": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "kysely": "0.29.10",

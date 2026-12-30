@@ -213,6 +213,8 @@ export class EventConsumer<DB> implements OnApplicationBootstrap, BeforeApplicat
         const count = outage ? ++outages : ++failures;
         if (!outage && (error instanceof Unreadable || failures === maxAttempts)) {
           reason = describe(error);
+          // Before the attempt: while the topic is missing the client waits in send() and reports nothing.
+          this.logger.warn('Event goes to the dead-letter topic', { ...about(message), reason });
           continue;
         }
         const pause = Math.min(firstPause * 2 ** (count - 1), longestPause) * (0.5 + Math.random() / 2);
@@ -357,7 +359,7 @@ function parse(message: Raw): Event {
   if (!type) throw new Unreadable('header type is missing');
   if (!id || !uuid.test(id)) throw new Unreadable('header event_id is missing or not a UUID');
   if (!/^[1-9]\d*$/.test(version) || !Number.isSafeInteger(Number(version))) {
-    throw new Unreadable('header version is missing or not a integer from 1 to 2^53-1');
+    throw new Unreadable('header version is missing or not an integer from 1 to 2^53-1');
   }
   let payload: unknown;
   try {
