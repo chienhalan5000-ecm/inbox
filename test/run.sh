@@ -18,11 +18,11 @@ in_go() { docker exec inbox-test-go-1 "$@"; }
 
 # download COMMAND...: runs it in the Go container with the deploy key of go-platform, a variable in CI and a file on the PC.
 # There the key is in memory only and gone when the command ends. ssh refuses a key without its last line break, and
-# `gh secret set` drops that one. The key of github.com comes over HTTPS from GitHub itself.
+# `gh secret set` drops that one. The public key of github.com is the one on https://api.github.com/meta.
 download() {
   printf '%s\n' "${platform_key:-$(cat /opt/ecm/secrets/go_platform_key)}" | docker exec -i inbox-test-go-1 sh -ec '
     umask 077; d=$(mktemp -d /dev/shm/key.XXXX); trap "rm -rf $d" EXIT; cat > "$d/key"
-    curl -fsS https://api.github.com/meta | grep -o "ssh-ed25519 [A-Za-z0-9+/=]*" | sed "s/^/github.com /" > "$d/known_hosts"
+    echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$d/known_hosts"
     export GIT_SSH_COMMAND="ssh -i $d/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$d/known_hosts"
     "$@"' sh "$@"
 }
