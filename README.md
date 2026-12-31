@@ -11,7 +11,7 @@ Only a service that receives events installs it. The sending side is `outbox`.
 | `consumer.go` | `inbox.NewConsumer(...)` for Go with pgx and franz-go. Settings and the classes of database errors come from `go-platform` |
 | `src/index.ts` | `EventConsumer` for NestJS with Kysely and `@platformatic/kafka`. The database comes from `nest-platform` |
 
-Laravel is ECM-73. Nothing deletes old rows of `processed_event` yet: ECM-65.
+Laravel is ECM-73.
 
 ## What the consumer promises
 
@@ -23,6 +23,8 @@ Laravel is ECM-73. Nothing deletes old rows of `processed_event` yet: ECM-65.
 - A dead letter is the unchanged message with the headers `dlq_reason`, `dlq_topic`, `dlq_partition` and `dlq_offset`. Its `event_id` is not
   saved, so it can be sent again after a repair. It holds the whole payload, and Kafka keeps the `.dlq` topics without a time limit, so an
   event carries ids and no personal data.
+- A row of `processed_event` lives 30 days, longer than Kafka keeps a message (at most 8 days, set by `infra/compose/tools/provision.py`). So an
+  event that comes again is skipped, except one that is sent again after 30 days, for example from a backup: then only the version protects.
 - A partition that waits holds a limited amount of messages: about 512 kB in Go, about 1 MB in NestJS.
 
 ## Write a handler
@@ -62,6 +64,13 @@ Something has to call `app.close()` on SIGTERM: `start` of `nest-platform` does.
 
 The Kafka user of the service needs Read on the topics, Read on the groups `<svc>.` and Write on `<svc>.dlq`: `infra/compose/tools/model.py`.
 
+## Old rows
+
+The consumer calls `inbox_cleanup()` at its start and every hour, in the background. Each call deletes at most 5,000 rows, and one worker at a time
+does it. The service itself can read and add rows of `processed_event`, not change or delete them. Look for the warning
+`old rows of processed_event not deleted`: the events go on, but the table grows until the cause is gone. The 30 days are in the function, so another
+number is a new migration, and never below what the topics keep. What it costs: `bench/RESULTS.md`.
+
 ## Watch
 
 Both count, per topic, under the meter `ecm/inbox`: `ecm.consumer.applied`, `stale`, `duplicate`, `unknown` and `dead_lettered`. Alert when
@@ -73,14 +82,14 @@ until `nest-platform` exports metrics.
 
 **Go**, from the git tag:
 
-    go get github.com/chienhalan5000-ecm/inbox@v0.1.1 && go mod tidy
+    go get github.com/chienhalan5000-ecm/inbox@v0.1.2 && go mod tidy
 
 This repo and `go-platform` are private, and a deploy key of GitHub opens one repo only. So a service needs one key and one host name per
 repo: copy nothing by hand, see `modules/download.sh`, the `Dockerfile` and `test/run.sh` in `search`.
 
 **NestJS**, from GitHub Packages. `.npmrc`, the workflows and the Dockerfile are the same as for `nest-platform`, see its README:
 
-    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.1
+    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.2
 
 ### Give a new service access
 
@@ -123,9 +132,9 @@ the step is done.
 
 ## Release
 
-1. In the pull request raise `version`: `test/run.sh npm version 0.1.2 --no-git-tag-version`. While it starts with 0, the second number is for a
+1. In the pull request raise `version`: `test/run.sh npm version 0.1.3 --no-git-tag-version`. While it starts with 0, the second number is for a
    change that a service has to react to, the third for everything else.
-2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.2 -m "What changed" origin/main && git push origin v0.1.2`. CI runs
+2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.3 -m "What changed" origin/main && git push origin v0.1.3`. CI runs
    the tests again and publishes the npm package. Go reads the tag.
 3. Every service takes it by a pull request of its own.
 
@@ -141,5 +150,7 @@ Docker is enough, on the PC, in a copy of this repo that belongs to user 10001. 
     test/run.sh go test -race ./...     # the Go consumer and the table
     test/run.sh npm run format
     test/run.sh down
+
+`bench/run.sh` measures what the cleanup costs the events that are handled meanwhile. Nothing else may run on the machine then.
 
 Elsewhere `up` needs `GO_PLATFORM_KEY`, the deploy key of `go-platform`, and `NODE_AUTH_TOKEN`, a token that reads GitHub Packages.

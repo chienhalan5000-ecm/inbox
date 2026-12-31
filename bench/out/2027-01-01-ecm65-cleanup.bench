@@ -1,0 +1,27 @@
+# 2027-01-01 00:09:35 Vietnam time, load average before the run: 1.02 2.15 1.97
+lab: inbox-cleanup
+cpu: 13th Gen Intel(R) Core(TM) i5-13400F, 16 threads
+postgres: 18.7, 1 GB memory limit
+Unit total-B assume=exact better=lower
+Unit row-B assume=exact better=lower
+BenchmarkEvent/200_per_s 1245 1463607 p50-ns/op 2297463 p95-ns/op 3691080 p99-ns/op 14594704 max-ns/op
+BenchmarkCleanup/1M_rows 1 6228669523 ns/op
+BenchmarkSize/1M_rows 1 106274816 total-B 106 row-B
+BenchmarkEvent/200_per_s 1871 494406092 p50-ns/op 1396161934 p95-ns/op 1450501726 p99-ns/op 1496942782 max-ns/op
+BenchmarkCleanup/1M_rows 1 9369197601 ns/op
+BenchmarkEvent/200_per_s 1273 1395656 p50-ns/op 2512136 p95-ns/op 4616963 p99-ns/op 14448709 max-ns/op
+BenchmarkCleanup/1M_rows 1 6366459421 ns/op
+BenchmarkEvent/200_per_s 1227 1289819 p50-ns/op 2265407 p95-ns/op 4603915 p99-ns/op 17060930 max-ns/op
+BenchmarkCleanup/1M_rows 1 6146730713 ns/op
+BenchmarkEvent/200_per_s 1239 1373271 p50-ns/op 2393290 p95-ns/op 5430427 p99-ns/op 36622421 max-ns/op
+BenchmarkCleanup/1M_rows 1 6210656894 ns/op
+BenchmarkEvent/200_per_s 1236 1365065 p50-ns/op 2276004 p95-ns/op 3598687 p99-ns/op 8791303 max-ns/op
+BenchmarkCleanup/1M_rows 1 6183665627 ns/op
+BenchmarkEvent/200_per_s 2126 868465590 p50-ns/op 1914694214 p95-ns/op 2013867356 p99-ns/op 2059543529 max-ns/op
+BenchmarkCleanup/1M_rows 1 10652425402 ns/op
+BenchmarkEvent/200_per_s 1243 1291533 p50-ns/op 2255026 p95-ns/op 3546138 p99-ns/op 8505400 max-ns/op
+BenchmarkCleanup/1M_rows 1 6215711321 ns/op
+BenchmarkEvent/200_per_s 1235 1320855 p50-ns/op 2161116 p95-ns/op 4479451 p99-ns/op 17457671 max-ns/op
+BenchmarkCleanup/1M_rows 1 6181967267 ns/op
+BenchmarkEvent/200_per_s 1243 1288758 p50-ns/op 2214406 p95-ns/op 3334003 p99-ns/op 12512619 max-ns/op
+BenchmarkCleanup/1M_rows 1 6219437908 ns/op

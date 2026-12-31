@@ -466,3 +466,37 @@ test('continues the trace of the event, and an error there does not quote the pa
     !JSON.stringify(found.map(({ attributes, events, status }) => [attributes, events, status])).includes(canary),
   );
 });
+
+test('old rows are deleted at the start and every hour, also after a failure, while events are handled', async (t) => {
+  const owner = new Database<object>(process.env.APP_DATABASE_URL!.replace('sample_app', 'sample_migrate'));
+  const old = sql<{
+    n: number;
+  }>`SELECT count(*)::int AS n FROM processed_event WHERE processed_at < now() - interval '30 days'`;
+  const oldLeft = async () => (await old.execute(database)).rows[0]!.n;
+  const makeOld = sql`INSERT INTO processed_event SELECT uuidv7(), now() - interval '31 days' FROM generate_series(1, 5001)`;
+  const [key, again] = [randomUUID(), randomUUID()];
+  await makeOld.execute(database);
+  await sql`INSERT INTO processed_event VALUES (${again}, now() - interval '29 days')`.execute(database);
+  t.mock.timers.enable({ apis: ['setInterval'] }); // the Kafka client and pg use setTimeout
+  await consuming(store, async () => {
+    await until('the first cleanup', async () => (await oldLeft()) === 0);
+    await until('its log line', () => logs.join().includes('"rows":5001'));
+
+    await sql`ALTER FUNCTION inbox_cleanup() RENAME TO away`.execute(owner);
+    await makeOld.execute(database);
+    t.mock.timers.tick(3_600_000);
+    await until('the warning', () => logs.join().includes('Old rows of processed_event not deleted'));
+    await publish({ key, id: again }, { key, version: 2 });
+    await until('the event', async () => (await stored(key)).length === 1);
+    assert.equal(await oldLeft(), 5001);
+
+    await sql`ALTER FUNCTION away() RENAME TO inbox_cleanup`.execute(owner);
+    t.mock.timers.tick(3_599_999);
+    await sleep(500);
+    assert.equal(await oldLeft(), 5001, 'the next try came before the hour was over');
+    t.mock.timers.tick(1);
+    await until('the next cleanup', async () => (await oldLeft()) === 0);
+  });
+  assert.deepEqual(await stored(key), [2], 'the event of 29 days ago was handled again');
+  await owner.destroy();
+});
