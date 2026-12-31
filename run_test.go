@@ -12,7 +12,6 @@ import (
 
 	platform "github.com/chienhalan5000-ecm/go-platform"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/twmb/franz-go/pkg/kadm"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -25,11 +24,7 @@ func TestRun(t *testing.T) {
 	d := newDatabase(t, "run")
 	d.migrate(t, true)
 	d.exec(t, "CREATE TABLE item (seq bigint GENERATED ALWAYS AS IDENTITY, id uuid)")
-	db, err := pgxpool.New(t.Context(), address("run_migrate", "run_db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	db := d.pool(t)
 
 	kafka, err := kgo.NewClient(kgo.SeedBrokers(os.Getenv("TEST_KAFKA_ADMIN")), kgo.MetadataMinAge(50*time.Millisecond))
 	if err != nil {

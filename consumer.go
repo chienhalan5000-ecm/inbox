@@ -50,6 +50,7 @@ const (
 	fetchMaxBytes    = 1 << 20
 	partitionMaxSize = 256 << 10
 	heldMaxBytes     = 512 << 10 // per partition; one with more waiting is paused, so a large message waits alone
+	cleanupInterval  = time.Hour // between two times that old rows of processed_event are deleted
 )
 
 // Event is one message of the outbox relay.
@@ -136,6 +137,7 @@ type Consumer struct {
 	handlers    map[string]Handler
 	joined      atomic.Bool
 	counters    map[string]metric.Int64Counter
+	cleanup     time.Duration // cleanupInterval, shorter in tests
 
 	mu   sync.Mutex
 	busy map[topicPartition]*partition // only partitions with records in work
@@ -164,7 +166,7 @@ type partition struct {
 func NewConsumer(cfg platform.KafkaConfig, db *pgxpool.Pool, group string, topics []string, deadLetters string,
 	handlers map[string]Handler) (*Consumer, error) {
 	c := &Consumer{db: db, group: group, topics: topics, deadLetters: deadLetters, handlers: handlers,
-		busy: map[topicPartition]*partition{}}
+		busy: map[topicPartition]*partition{}, cleanup: cleanupInterval}
 	if err := c.measure(); err != nil {
 		return nil, err
 	}
@@ -222,6 +224,9 @@ func (c *Consumer) Ready() error {
 
 // Run consumes until stop ends. Then it finishes the running transactions, commits their offsets and leaves the group.
 func (c *Consumer) Run(stop context.Context) {
+	var cleaning sync.WaitGroup
+	cleaning.Go(func() { c.cleanUp(stop) })
+	defer cleaning.Wait() // it ends with stop
 	for {
 		fetches := c.client.PollRecords(stop, pollRecords)
 		if stop.Err() != nil {
@@ -245,6 +250,34 @@ func (c *Consumer) Run(stop context.Context) {
 		return
 	}
 	c.client.Close()
+}
+
+// cleanUp deletes old rows of processed_event at the start and then every hour, until stop ends. It only logs an error: the
+// rows can wait, the events cannot.
+func (c *Consumer) cleanUp(stop context.Context) {
+	for ; stop.Err() == nil; sleep(stop, c.cleanup) {
+		deleted, err := c.deleteOld(stop)
+		if deleted > 0 {
+			slog.Info("deleted old rows of processed_event", "group", c.group, "rows", deleted)
+		}
+		if err != nil && stop.Err() == nil {
+			slog.Warn("old rows of processed_event not deleted, will retry", "group", c.group, "error", platform.ErrorText(err),
+				"retry_in", c.cleanup.String())
+		}
+	}
+}
+
+// deleteOld calls inbox_cleanup until nothing is left or another worker is at it. Each call is a short transaction of its own.
+func (c *Consumer) deleteOld(stop context.Context) (deleted int64, err error) {
+	for {
+		ctx, cancel := context.WithTimeout(stop, attemptTimeout)
+		var n int64
+		err = c.db.QueryRow(ctx, "SELECT public.inbox_cleanup()").Scan(&n)
+		cancel()
+		if deleted += n; err != nil || n == 0 {
+			return deleted, err
+		}
+	}
 }
 
 // commit stores the offsets of the finished events now instead of within commitInterval.

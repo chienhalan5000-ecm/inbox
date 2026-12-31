@@ -1,6 +1,6 @@
 {
   "name": "@chienhalan5000-ecm/inbox",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "The Kafka consumer of the ECM services on NestJS and its table processed_event",
   "repository": {
     "type": "git",

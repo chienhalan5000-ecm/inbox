@@ -58,6 +58,7 @@ func (d database) shape(t *testing.T) string {
 		WHERE c.relname IN ('processed_event', 'inbox_migrations')
 		UNION ALL SELECT concat_ws(' ', conrelid::regclass, conname, pg_get_constraintdef(oid)) FROM pg_constraint
 		WHERE conrelid IN ('processed_event'::regclass, 'inbox_migrations'::regclass)
+		UNION ALL SELECT replace(indexdef, 'public.', '') FROM pg_indexes WHERE tablename = 'processed_event'
 		UNION ALL SELECT concat_ws(' ', table_name, grantee, privilege_type) FROM information_schema.role_table_grants
 		WHERE table_name IN ('processed_event', 'inbox_migrations')) x`
 	return d.text(t, strings.ReplaceAll(shape, "NAME", d.name))
@@ -68,8 +69,9 @@ func TestTheAppRoleCanInsertWithoutDefaultRights(t *testing.T) {
 	d := newDatabase(t, "strict")
 	d.exec(t, "ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM strict_app")
 	d.migrate(t, true)
-	if got := d.text(t, "SELECT has_table_privilege('strict_app', 'processed_event', 'INSERT')::text"); got != "true" {
-		t.Error("strict_app cannot insert into processed_event")
+	if got := d.text(t, `SELECT (has_table_privilege('strict_app', 'processed_event', 'INSERT') AND has_table_privilege('strict_app',
+		'processed_event', 'SELECT') AND has_function_privilege('strict_app', 'inbox_cleanup()', 'EXECUTE'))::text`); got != "true" {
+		t.Error("strict_app cannot read and insert into processed_event, or not call inbox_cleanup")
 	}
 }
 
@@ -84,7 +86,7 @@ func newDatabase(t *testing.T, name string) database {
 	root := connect(t, "postgres", "postgres")
 	for _, sql := range []string{
 		"DROP DATABASE IF EXISTS NAME_db WITH (FORCE)", "DROP ROLE IF EXISTS NAME_migrate, NAME_app",
-		"CREATE ROLE NAME_migrate LOGIN PASSWORD 'SECRET'", "CREATE ROLE NAME_app LOGIN",
+		"CREATE ROLE NAME_migrate LOGIN PASSWORD 'SECRET'", "CREATE ROLE NAME_app LOGIN PASSWORD 'SECRET'",
 		"CREATE DATABASE NAME_db OWNER NAME_migrate",
 	} {
 		sql = strings.NewReplacer("NAME", name, "SECRET", os.Getenv("TEST_PG_PASSWORD")).Replace(sql)

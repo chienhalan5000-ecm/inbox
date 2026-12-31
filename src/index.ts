@@ -58,6 +58,7 @@ const longestPause = 5_000;
 const maxWaitingInPartition = 2 ** 20;
 const maxWaiting = 32 * 2 ** 20;
 const messageCost = 2_000; // the objects around a message
+const cleanupInterval = 3_600_000; // ms, between two times that old rows of processed_event are deleted
 const stopLimit = 6_000; // ms; Docker kills 10 s after SIGTERM
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -108,6 +109,8 @@ export class EventConsumer<DB> implements OnApplicationBootstrap, BeforeApplicat
   private readonly waiting = new Map<string, number>(); // bytes for each partition
   private allWaiting = 0;
   private oneLess = () => {};
+  private cleaner?: NodeJS.Timeout;
+  private cleaning = Promise.resolve();
 
   constructor(private readonly options: ConsumerOptions<DB>) {
     const connection = {
@@ -136,6 +139,29 @@ export class EventConsumer<DB> implements OnApplicationBootstrap, BeforeApplicat
   onApplicationBootstrap(): void {
     this.consumer.on('error', (error: unknown) => this.fatal(error));
     this.run().catch((error) => this.fatal(error));
+    const cleanUp = () => {
+      this.cleaning = this.cleaning.then(() => this.cleanUp());
+    };
+    cleanUp();
+    this.cleaner = setInterval(cleanUp, cleanupInterval);
+  }
+
+  // Deletes old rows of processed_event, in short transactions, until none is left or another worker is at it. It only logs an
+  // error: the rows can wait, the events cannot.
+  private async cleanUp() {
+    let deleted = 0;
+    try {
+      for (let rows = 1; rows && !this.stopping.signal.aborted; deleted += rows) {
+        const result = await sql<{ rows: string }>`SELECT public.inbox_cleanup() AS rows`.execute(
+          this.options.database,
+        );
+        rows = Number(result.rows[0]!.rows);
+      }
+    } catch (error) {
+      const reason = describe(error);
+      this.logger.warn('Old rows of processed_event not deleted, will retry', { reason, retry_in_ms: cleanupInterval });
+    }
+    if (deleted) this.logger.log('Deleted old rows of processed_event', { rows: deleted });
   }
 
   private async run() {
@@ -149,9 +175,10 @@ export class EventConsumer<DB> implements OnApplicationBootstrap, BeforeApplicat
 
   async beforeApplicationShutdown(): Promise<void> {
     this.stopping.abort();
+    clearInterval(this.cleaner);
     const close = async () => {
       const stream = await this.joining?.catch(() => undefined); // closing the client before this ends it with an error
-      await Promise.allSettled(this.chains.values()); // first the running handlers and their commits, then the client
+      await Promise.allSettled([...this.chains.values(), this.cleaning]); // first the running handlers and their commits, then the client
       await stream?.close();
       await this.consumer.close();
       await this.producer.close();
