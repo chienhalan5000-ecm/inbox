@@ -71,15 +71,33 @@ func (e Event) Decode(into any) error {
 	case errors.As(err, &syntax):
 		return fmt.Errorf("%w: payload: not valid JSON at byte %d", ErrUnreadable, syntax.Offset)
 	case errors.As(err, &field):
-		// The path can hold the key of a map, which is content. Its first part is a field that a struct declares.
 		where := ""
-		if name, _, _ := strings.Cut(field.Field, "."); name != "" && reflect.TypeOf(into).Elem().Kind() == reflect.Struct {
+		if name := declared(reflect.TypeOf(into).Elem(), field.Field); name != "" {
 			where = fmt.Sprintf("field %q: ", name)
 		}
 		return fmt.Errorf("%w: payload: %swrong type at byte %d", ErrUnreadable, where, field.Offset)
 	default:
 		return fmt.Errorf("%w: payload: a field has a value that is not allowed", ErrUnreadable)
 	}
+}
+
+// declared returns the field of t that the path begins with, as t spells it, and "" when t declares no such field. The path
+// itself is content: a map, a field with the tag `json:",embed"` and an UnmarshalJSON put keys of the sender into it.
+func declared(t reflect.Type, path string) string {
+	key, _, _ := strings.Cut(path, ".")
+	if t.Kind() != reflect.Struct {
+		return ""
+	}
+	for _, f := range reflect.VisibleFields(t) {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" {
+			name = f.Name
+		}
+		if strings.EqualFold(name, key) {
+			return name
+		}
+	}
+	return ""
 }
 
 // Handler stores the result of one event. tx also holds the row that marks the event as done, so both commit or neither.

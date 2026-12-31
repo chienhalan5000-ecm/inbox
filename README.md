@@ -39,7 +39,8 @@ Its error decides what happens to the message:
 | any other error, or a refusal of PostgreSQL because of the data | the same | 5 attempts in about 3 seconds, then the dead-letter topic |
 | a PostgreSQL that is away, full, or lacks a table or a right | the same | the partition waits; the handler has to do nothing |
 
-Error texts go to the log and the dead letter, so they must not quote the payload. Go hides the values in errors of pgx,
+Error texts go to the log and the dead letter, so they must not quote the payload. `Decode` names a field only when the struct declares it,
+and gives the byte otherwise, because the name can be a key that the sender made up. Go hides the values in errors of pgx,
 `strconv` and `net/url`, not those in errors of other packages such as `encoding/json`. NestJS shows only the text of `Unreadable` and `StoreUnavailable`; of every other error it shows
 the name, the code and the line. An error line `Event moved to the dead-letter topic` follows the warning `Event goes to the dead-letter topic`.
 The warning alone means that Kafka does not take it, for example because the topic is missing, and the partition waits.
@@ -71,14 +72,14 @@ until `nest-platform` exports metrics.
 
 **Go**, from the git tag:
 
-    go get github.com/chienhalan5000-ecm/inbox@v0.1.0 && go mod tidy
+    go get github.com/chienhalan5000-ecm/inbox@v0.1.1 && go mod tidy
 
 This repo and `go-platform` are private, and a deploy key of GitHub opens one repo only. So a service needs one key and one host name per
 repo: copy nothing by hand, see `modules/download.sh`, the `Dockerfile` and `test/run.sh` in `search`.
 
 **NestJS**, from GitHub Packages. `.npmrc`, the workflows and the Dockerfile are the same as for `nest-platform`, see its README:
 
-    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.0
+    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.1
 
 ### Give a new service access
 
@@ -121,9 +122,9 @@ the step is done.
 
 ## Release
 
-1. In the pull request raise `version`: `test/run.sh npm version 0.1.1 --no-git-tag-version`. While it starts with 0, the second number is for a
+1. In the pull request raise `version`: `test/run.sh npm version 0.1.2 --no-git-tag-version`. While it starts with 0, the second number is for a
    change that a service has to react to, the third for everything else.
-2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.1 -m "What changed" origin/main && git push origin v0.1.1`. CI runs
+2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.2 -m "What changed" origin/main && git push origin v0.1.2`. CI runs
    the tests again and publishes the npm package. Go reads the tag.
 3. Every service takes it by a pull request of its own.
 
