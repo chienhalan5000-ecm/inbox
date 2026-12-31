@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -22,5 +23,13 @@ func TestDecodeAcceptsNewFields(t *testing.T) {
 	var into struct{ ID int }
 	if err := (Event{payload: []byte(`{"id":1,"added_later":true}`)}).Decode(&into); err != nil || into.ID != 1 {
 		t.Error(into, err)
+	}
+}
+
+func TestDecodeDoesNotQuoteTheKeyOfAMap(t *testing.T) {
+	var into struct{ Phones map[string]int }
+	err := (Event{payload: []byte(`{"phones":{"0901234567":"x"}}`)}).Decode(&into)
+	if !errors.Is(err, ErrUnreadable) || strings.Contains(err.Error(), "0901234567") {
+		t.Errorf("error %v, want ErrUnreadable without the key", err)
 	}
 }

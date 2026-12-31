@@ -69,7 +69,8 @@ func (e Event) Decode(into any) error {
 	case errors.As(err, &syntax):
 		return fmt.Errorf("%w: payload: not valid JSON at byte %d", ErrUnreadable, syntax.Offset)
 	case errors.As(err, &field):
-		return fmt.Errorf("%w: payload: field %q has the wrong type", ErrUnreadable, field.Field)
+		// Not field.Field: for a map it holds the key, which is content.
+		return fmt.Errorf("%w: payload: wrong type at byte %d", ErrUnreadable, field.Offset)
 	default:
 		return fmt.Errorf("%w: payload: a field has a value that is not allowed", ErrUnreadable)
 	}

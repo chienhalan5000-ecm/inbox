@@ -20,7 +20,7 @@ import {
   ResourcePatternTypes,
   ResourceTypes,
 } from '@platformatic/kafka';
-import { sql } from 'kysely';
+import { sql, type Transaction } from 'kysely';
 
 // A real Kafka and PostgreSQL, set up by run.sh. The tests run one after the other in one consumer group.
 
@@ -141,7 +141,7 @@ beforeEach(async () => {
   counts = {};
   spans.reset();
   topic = `other.${randomUUID()}`;
-  await admin.createTopics({ topics: [topic], partitions: 2, replicas: 1 });
+  await admin.createTopics({ topics: [topic], partitions: 5, replicas: 1 });
 });
 
 afterEach(() => {
@@ -232,17 +232,55 @@ test('an event that cannot be handled goes to the dead-letter topic as it is, an
   assert.ok(letters.every((letter) => letter.key === key && !letter.headers.dlq_reason!.includes(canary)));
 });
 
-test('an outage of a store makes the event wait, longer than all attempts for a bad event', async () => {
-  const key = randomUUID();
-  let attempts = 0;
-  const away: Handler<object> = async (transaction, event) => {
-    if (++attempts <= 7) throw new StoreUnavailable('MongoDB');
-    return store(transaction, event);
+type Work = (transaction: Transaction<object>) => Promise<unknown>;
+
+// The second one is a service that runs before its migration.
+const outages: [string, Work][] = [
+  ['a store that is away', () => Promise.reject(new StoreUnavailable('MongoDB'))],
+  ['a missing table', (transaction) => sql`SELECT FROM missing`.execute(transaction)],
+];
+for (const [what, fail] of outages) {
+  test(`${what} makes the event wait, longer than all attempts for a bad event`, async () => {
+    const key = randomUUID();
+    let attempts = 0;
+    const away: Handler<object> = async (transaction, event) => {
+      if (++attempts <= 7) await fail(transaction);
+      return store(transaction, event);
+    };
+    await publish({ key });
+    await consuming(away, () => until('the event', async () => (await stored(key)).length === 1, 40_000));
+    assert.equal(attempts, 8);
+    assert.deepEqual(await deadLetters(), []);
+  });
+}
+
+test('what PostgreSQL refuses because of the data goes to the dead-letter topic', async () => {
+  const refused: Record<string, Work> = {
+    '21000': (t) => sql`SELECT (SELECT n FROM generate_series(1, 2) n)`.execute(t),
+    '22P02': (t) => sql`SELECT ${`${canary}x`}::int`.execute(t),
+    '44000': async (t) => {
+      await sql`CREATE TEMP TABLE number (n int) ON COMMIT DROP`.execute(t);
+      await sql`CREATE TEMP VIEW small AS SELECT n FROM number WHERE n < 100 WITH CHECK OPTION`.execute(t);
+      await sql`INSERT INTO small VALUES (100)`.execute(t);
+    },
+    '54000': (t) =>
+      sql`SELECT to_tsvector('simple', string_agg(n::text, ' ')) FROM generate_series(1, 200000) n`.execute(t),
+    P0001: (t) => sql`DO $$ BEGIN RAISE EXCEPTION 'no item for 0901234567'; END $$`.execute(t),
   };
-  await publish({ key });
-  await consuming(away, () => until('the event', async () => (await stored(key)).length === 1, 40_000));
-  assert.equal(attempts, 8);
-  assert.deepEqual(await deadLetters(), []);
+  const handler: Handler<object> = async (transaction, event) => {
+    await refused[(event.payload as { key: string }).key]!(transaction);
+    return true;
+  };
+  const codes = Object.keys(refused);
+  await publish(...codes.map((key, partition) => ({ key, partition })));
+  await consuming(handler, () => until('all dead letters', () => counts['ecm.consumer.dead_lettered'] === 5));
+  const found = (await deadLetters()).map(
+    ({ key, headers }) => `${key} ${/code (\w+)/.exec(headers.dlq_reason!)?.[1]}`,
+  );
+  assert.deepEqual(
+    found.sort(),
+    codes.map((code) => `${code} ${code}`).sort(),
+  );
 });
 
 test('an event waits while PostgreSQL does not answer, and is stored once when its COMMIT had no answer', async () => {
@@ -340,6 +378,25 @@ test('a stop does not wait for an outage to end, and the event comes again', asy
   away = false;
   await consuming(handler, () => until('the event', async () => (await stored(key)).length === 1));
   assert.deepEqual(await deadLetters(), []);
+});
+
+test('a stop gives up on a handler that hangs, before the platform ends the process', async () => {
+  const key = randomUUID();
+  let started = false;
+  const hanging: Handler<object> = async (transaction, event) => {
+    started = true;
+    await sleep(9_000);
+    return store(transaction, event);
+  };
+  await publish({ key });
+  let stopped = 0;
+  await consuming(hanging, async () => {
+    await until('the event', () => started);
+    stopped = performance.now();
+  });
+  const took = performance.now() - stopped;
+  assert.ok(took > 5_500 && took < 7_500, `the stop took ${took} ms, the platform waits 8,000`);
+  await until('the end of the handler', async () => (await stored(key)).length === 1);
 });
 
 test('a second consumer joins and the first one leaves, without a lost, repeated or misplaced event', async () => {

@@ -21,13 +21,15 @@ Laravel is ECM-73. Nothing deletes old rows of `processed_event` yet: ECM-65.
 - A message without a valid `event_id`, `type` or `version` (1 to 2^53-1) goes to the dead-letter topic at once. A type without a handler is
   skipped and counted.
 - A dead letter is the unchanged message with the headers `dlq_reason`, `dlq_topic`, `dlq_partition` and `dlq_offset`. Its `event_id` is not
-  saved, so it can be sent again after a repair.
+  saved, so it can be sent again after a repair. It holds the whole payload, and Kafka keeps the `.dlq` topics without a time limit, so an
+  event carries ids and no personal data.
 - A partition that waits holds a limited amount of messages: about 512 kB in Go, about 1 MB in NestJS.
 
 ## Write a handler
 
 A handler gets a transaction and must do all its work in it, because it can run more than once. It compares versions in the SQL, and
-answers false when a newer version is already there. In NestJS it needs well below 15 seconds, or the group takes the partition away.
+answers false when a newer version is already there. It must not catch an error of PostgreSQL and go on in the same transaction without a
+savepoint: every later statement then fails with `25P02`, which counts as an outage, and the partition waits for ever. In NestJS it needs well below 15 seconds, or the group takes the partition away.
 Its error decides what happens to the message:
 
 | Go | NestJS | What happens |
@@ -112,8 +114,8 @@ the step is done.
 - **The table:** add a file to `migrations/`. Never change one that is in a release: dbmate does not run it again, and `test/run.sh check`
   compares with the last tag. A new column allows NULL or has a default, because the old version of a service still writes while the new one
   is deployed. Give the app role the right on it in the same file.
-- **A rule of the consumer:** change both languages and their tests. The tests of the Go consumer that kill the process, move partitions and
-  cut connections run through the worker of `search`, so try a change there before the release: `go get ...@<commit>`.
+- **A rule of the consumer:** change both languages and their tests. The tests that kill the Go consumer, move its partitions
+  and cut its connections run through the worker of `search`, so try a change there before the release: `go get ...@<commit>`.
 - **A new version of `@platformatic/kafka`:** `PausingConsumer` in `src/index.ts` overrides a method that is not documented. The test with 40 MB
   shows whether it still works. Read `infra/labs/kafka-client-nestjs/RESULTS.md` first.
 
