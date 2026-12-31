@@ -19,12 +19,12 @@ Files: `out/2027-01-01-ecm65-quiet-*.bench`, and `out/2027-01-01-ecm65-*.bench` 
 - **1M old rows are gone in about 6 seconds**, 200 calls one after the other. In normal use an hour brings far fewer.
 - **A row takes 106 bytes, indexes included**: per 1M rows 52 MB table, 32 MB primary key, 22 MB index on `processed_at`. The ids are UUIDv7 in order;
   random ids need more. 1M events per day for 30 days are about 3 GB.
-- **The space is used again.** Measured by hand: 1M rows deleted, `VACUUM`, 1M new rows. The table kept its size; the primary key grew from 32 to
+- **The space is used again.** Measured by hand, `out/2027-01-01-ecm65-space.txt`: 1M rows deleted, `VACUUM`, 1M new rows. The table kept its size; the primary key grew from 32 to
   63 MB, because PostgreSQL frees pages of an index one `VACUUM` later.
 
 **Not explained:** in the first run 2 of 10 rounds "cleanup" had a time in which events waited 1 to 2 seconds, and the cleanup took 9 to 11 seconds instead
 of 6. Both times other commands were running on the same PC (containers being started, a large log being read), and in the quiet run it did not happen in
 10 rounds. A round "idle" also had a slower one in each run, up to 0.1 seconds. A run with autovacuum every second, which worked on the table during
-the cleanup, showed no such time (one round). So a slow disk is likely and the cleanup makes it worse, but that is not proven.
+the cleanup, showed no such time (one round, its files were not kept). So a slow disk is likely and the cleanup makes it worse, but that is not proven.
 
 Not measured: the NestJS consumer, which calls the same function, and a table of 30M rows.
