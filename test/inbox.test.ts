@@ -10,7 +10,16 @@ import { NestFactory } from '@nestjs/core';
 import { type Meter, metrics, propagation, SpanStatusCode, trace } from '@opentelemetry/api';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
-import { Admin, Consumer, MessagesStreamModes, Producer } from '@platformatic/kafka';
+import {
+  AclOperations,
+  AclPermissionTypes,
+  Admin,
+  Consumer,
+  MessagesStreamModes,
+  Producer,
+  ResourcePatternTypes,
+  ResourceTypes,
+} from '@platformatic/kafka';
 import { sql } from 'kysely';
 
 // A real Kafka and PostgreSQL, set up by run.sh. The tests run one after the other in one consumer group.
@@ -149,11 +158,20 @@ after(async () => {
 test('an event that comes twice is stored once', async () => {
   const key = randomUUID();
   const id = randomUUID();
+  const handler: Handler<object> = async (transaction, event) => {
+    await store(transaction, event);
+    return (event.payload as { version: number }).version === 1; // as if the second one was older than what is there
+  };
   // The third has a type that this service does not handle.
   await publish({ key, id }, { key, id }, { key, type: 'constructor' }, { key, version: 2 });
-  await consuming(store, () => until('the last event', async () => (await stored(key)).includes(2)));
+  await consuming(handler, () => until('the last event', async () => (await stored(key)).includes(2)));
   assert.deepEqual(await stored(key), [1, 2]);
-  assert.deepEqual(counts, { 'ecm.consumer.applied': 2, 'ecm.consumer.duplicate': 1, 'ecm.consumer.unknown': 1 });
+  assert.deepEqual(counts, {
+    'ecm.consumer.applied': 1,
+    'ecm.consumer.duplicate': 1,
+    'ecm.consumer.unknown': 1,
+    'ecm.consumer.stale': 1,
+  });
 });
 
 test('a failing event is tried again, in order, and another partition goes on', async () => {
@@ -177,6 +195,7 @@ test('a failing event is tried again, in order, and another partition goes on', 
 
 test('an event that cannot be handled goes to the dead-letter topic as it is, and the next one is handled', async () => {
   const key = randomUUID();
+  const refused = randomUUID();
   const attempts = new Map<number, number>();
   const strict: Handler<object> = async (transaction, event) => {
     const { version } = event.payload as { version: number };
@@ -186,7 +205,13 @@ test('an event that cannot be handled goes to the dead-letter topic as it is, an
   };
   // refused by the handler; refused by a constraint; no JSON; no id; no type; no version; good
   const broken = `{"phone":"${canary}`;
-  await publish({ key }, { key, version: 1000 }, { key, value: broken }, { key, id: canary }, { key, type: '' });
+  await publish(
+    { key },
+    { key, version: 1000, id: refused },
+    { key, value: broken },
+    { key, id: canary },
+    { key, type: '' },
+  );
   await publish({ key, version: 0 }, { key, version: 2 });
   await consuming(strict, () => until('the good event', async () => (await stored(key)).length === 1));
   assert.deepEqual(await stored(key), [2]);
@@ -199,7 +224,11 @@ test('an event that cannot be handled goes to the dead-letter topic as it is, an
   );
   assert.match(letters[0]!.headers.dlq_reason!, /does not fit the schema/);
   assert.match(letters[1]!.headers.dlq_reason!, /code 23514/);
+  assert.equal(letters[1]!.headers.event_id, refused);
   assert.equal(letters[2]!.value, broken);
+  for (const [i, name] of ['event_id', 'type', 'version'].entries()) {
+    assert.match(letters[i + 3]!.headers.dlq_reason!, new RegExp(`^header ${name} is missing`));
+  }
   assert.ok(letters.every((letter) => letter.key === key && !letter.headers.dlq_reason!.includes(canary)));
 });
 
@@ -252,6 +281,32 @@ test('a bad event waits while the dead-letter topic is missing', async () => {
   );
 });
 
+test('a bad event waits while Kafka refuses the dead letter', async () => {
+  const key = randomUUID();
+  const refusal = {
+    resourceType: ResourceTypes.TOPIC,
+    resourceName: 'sample.dlq',
+    resourcePatternType: ResourcePatternTypes.LITERAL,
+    principal: 'User:sample',
+    host: '*',
+    operation: AclOperations.WRITE,
+    permissionType: AclPermissionTypes.DENY,
+  };
+  await admin.createAcls({ creations: [refusal] });
+  await publish({ key, value: 'no JSON' }, { key, version: 2 });
+  try {
+    await consuming(store, async () => {
+      await until('more attempts than a bad event gets', () => waits() > 5, 60_000);
+      assert.deepEqual(await stored(key), [], 'the bad event was skipped');
+      await admin.deleteAcls({ filters: [refusal] });
+      await until('the good event', async () => (await stored(key)).length === 1);
+    });
+  } finally {
+    await admin.deleteAcls({ filters: [refusal] });
+  }
+  assert.equal((await deadLetters()).length, 1);
+});
+
 test('a stop lets the running event end, and the next consumer goes on after it', async () => {
   const key = randomUUID();
   const handled: number[] = [];
@@ -265,6 +320,7 @@ test('a stop lets the running event end, and the next consumer goes on after it'
   assert.deepEqual(await stored(key), [1]);
   await consuming(slow, () => until('all events', async () => (await stored(key)).length === 3));
   assert.deepEqual(handled, [1, 2, 3]);
+  assert.equal(counts['ecm.consumer.duplicate'], undefined, 'the first event was not committed');
 });
 
 test('a stop does not wait for an outage to end, and the event comes again', async () => {
