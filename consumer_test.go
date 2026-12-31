@@ -47,7 +47,7 @@ func TestWhoIsToBlame(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			reason := deadLetterOf(t, c.handler)
+			reason := deadLetterOf(t, c.handler, "{}")
 			if c.reason == "" && reason != "" || !strings.Contains(reason, c.reason) || strings.Contains(reason, canary) {
 				t.Errorf("reason %q, want one with %q", reason, c.reason)
 			}
@@ -55,9 +55,24 @@ func TestWhoIsToBlame(t *testing.T) {
 	}
 }
 
+// A key that the sender made up must not get into the reason. One of 600 kB would also make the dead letter larger than Kafka
+// takes, and the partition would wait for ever.
+func TestLongKeyCanBeDeadLettered(t *testing.T) {
+	payload := `{"` + canary + strings.Repeat("0", 600_000) + `":"x"}`
+	for name, into := range map[string]any{"embedded map": &withRest{}, "own UnmarshalJSON": &withOwnDecoder{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reason := deadLetterOf(t, func(_ context.Context, _ pgx.Tx, e Event) (bool, error) { return false, e.Decode(into) }, payload)
+			if !strings.Contains(reason, "wrong type at byte") || strings.Contains(reason, canary) {
+				t.Errorf("reason %.200q, want a dead letter that says where and does not quote the key", reason)
+			}
+		})
+	}
+}
+
 // deadLetterOf lets a consumer handle one event and returns the reason in the dead letter, "" when the event still waits
 // after a time that is long enough for all attempts.
-func deadLetterOf(t *testing.T, handler Handler) (reason string) {
+func deadLetterOf(t *testing.T, handler Handler, payload string) (reason string) {
 	dsn := url.URL{Scheme: "postgres", User: url.UserPassword("postgres", os.Getenv("TEST_PG_PASSWORD")),
 		Host: os.Getenv("TEST_PG_HOST") + ":5432", Path: "postgres"}
 	cfg, err := pgxpool.ParseConfig(dsn.String())
@@ -99,7 +114,7 @@ func deadLetterOf(t *testing.T, handler Handler) (reason string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	if !c.handle(ctx, &kgo.Record{Topic: "test.events", Value: []byte("{}"), Headers: []kgo.RecordHeader{
+	if !c.handle(ctx, &kgo.Record{Topic: "test.events", Value: []byte(payload), Headers: []kgo.RecordHeader{
 		{Key: "event_id", Value: []byte(uuid.New().String())}, {Key: "type", Value: []byte("test.event")}, {Key: "version", Value: []byte("1")},
 	}}) {
 		return ""
