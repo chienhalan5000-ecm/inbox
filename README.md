@@ -40,7 +40,8 @@ Its error decides what happens to the message:
 | a PostgreSQL that is away, full, or lacks a table or a right | the same | the partition waits; the handler has to do nothing |
 
 Error texts go to the log and the dead letter, so they must not quote the payload. `Decode` names a field only when the struct declares it,
-and gives the byte otherwise, because the name can be a key that the sender made up. Go hides the values in errors of pgx,
+and gives the byte otherwise, because the name can be a key that the sender made up. Below a type with an `UnmarshalJSON` of its own both count from the start of that value,
+not of the payload. Go hides the values in errors of pgx,
 `strconv` and `net/url`, not those in errors of other packages such as `encoding/json`. NestJS shows only the text of `Unreadable` and `StoreUnavailable`; of every other error it shows
 the name, the code and the line. An error line `Event moved to the dead-letter topic` follows the warning `Event goes to the dead-letter topic`.
 The warning alone means that Kafka does not take it, for example because the topic is missing, and the partition waits.
