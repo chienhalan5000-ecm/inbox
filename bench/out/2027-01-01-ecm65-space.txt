@@ -1,0 +1,12 @@
+2027-01-01 00:23 Vietnam time, PostgreSQL 18.7 of the test containers, psql as postgres, by hand. Sizes in MB (1,000,000 bytes).
+truncate processed_event;
+insert into processed_event select uuidv7(shift => -interval '40 days' + n * interval '1 ms'), now() - interval '40 days' + n * interval '1 ms' from generate_series(1,1000000) n;
+select 'full', pg_table_size('processed_event')/1000000.0, pg_relation_size('processed_event_pkey')/1000000.0, pg_relation_size('processed_event_processed_at')/1000000.0;
+full|52.2158080000000000|31.5637760000000000|22.4870400000000000
+do $$ declare d bigint; begin loop select inbox_cleanup() into d; exit when d=0; end loop; end $$;
+select 'deleted, left', count(*) from processed_event;
+deleted, left|0
+vacuum processed_event;
+insert into processed_event select uuidv7(), now() from generate_series(1,1000000) n;
+select 'refilled', (the same three sizes)
+refilled|52.2158080000000000|63.0947840000000000|28.9177600000000000
