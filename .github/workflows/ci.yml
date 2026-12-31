@@ -1,0 +1,26 @@
+name: ci
+
+on:
+  pull_request:
+    paths-ignore: &docs ['**.md']
+  push:
+    branches: [main]
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # test/run.sh up, check, go test -race: the consumers for Go and NestJS and the table.
+  check:
+    permissions:
+      contents: read
+      packages: read # for npm_token, which reads nest-platform
+    uses: chienhalan5000-ecm/infra/.github/workflows/go.yml@v1.6.0
+    secrets:
+      go_platform_key: ${{ secrets.GO_PLATFORM_KEY }}
+      npm_token: ${{ secrets.GITHUB_TOKEN }}

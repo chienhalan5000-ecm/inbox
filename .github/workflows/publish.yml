@@ -1,0 +1,26 @@
+# A tag v1.2.3 publishes version 1.2.3 of the npm package. Go reads the tag itself. How to release: README.md.
+name: publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    permissions:
+      contents: read
+      packages: read
+    uses: chienhalan5000-ecm/infra/.github/workflows/go.yml@v1.6.0
+    secrets:
+      go_platform_key: ${{ secrets.GO_PLATFORM_KEY }}
+      npm_token: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: check
+    permissions:
+      contents: read
+      packages: write
+    uses: chienhalan5000-ecm/infra/.github/workflows/npm-publish.yml@v1.6.0
