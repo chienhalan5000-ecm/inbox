@@ -17,24 +17,41 @@ const copied = `CREATE TABLE schema_migrations (version varchar PRIMARY KEY);
 	INSERT INTO processed_event (event_id) SELECT uuidv7() FROM generate_series(1, 212)`
 
 // The step of README.md for such a database.
-const adopt = `CREATE TABLE IF NOT EXISTS inbox_migrations (LIKE schema_migrations INCLUDING ALL);
+const adopt = `CREATE TABLE IF NOT EXISTS inbox_migrations (version varchar PRIMARY KEY);
 	INSERT INTO inbox_migrations VALUES ('20261224000001');
 	REVOKE ALL ON inbox_migrations FROM PUBLIC, NAME_app`
 
 func TestAConvertedDatabaseIsLikeANewOne(t *testing.T) {
-	fresh, converted := newDatabase(t, "fresh"), newDatabase(t, "converted")
+	fresh := newDatabase(t, "fresh")
 	fresh.migrate(t, true)
 	fresh.migrate(t, true) // nothing left to do
-
-	converted.exec(t, copied)
-	converted.migrate(t, false) // stops: the table is there already
-	converted.exec(t, strings.ReplaceAll(adopt, "NAME", converted.name))
-	converted.migrate(t, true)
-	if n := converted.text(t, "SELECT count(*)::text FROM processed_event"); n != "212" {
-		t.Errorf("%s rows after the step, want 212", n)
+	a := fresh.shape(t)
+	if !strings.Contains(a, "processed_event svc_app INSERT") || strings.Contains(a, "inbox_migrations svc_app") {
+		t.Errorf("rights of the app role:\n%s", a)
 	}
 
-	// Columns, keys and rights of both tables, without the name of the service.
+	for name, forgotten := range map[string]bool{"converted": false, "late": true} {
+		t.Run(name, func(t *testing.T) {
+			converted := newDatabase(t, name)
+			converted.exec(t, copied)
+			if forgotten { // the step comes after a run of migrate.sh, which has made the list
+				converted.migrate(t, false) // stops: the table is there already
+			}
+			converted.exec(t, strings.ReplaceAll(adopt, "NAME", name))
+			converted.migrate(t, true)
+			if n := converted.text(t, "SELECT count(*)::text FROM processed_event"); n != "212" {
+				t.Errorf("%s rows after the step, want 212", n)
+			}
+			if b := converted.shape(t); a != b {
+				t.Errorf("new:\n%s\n\nconverted:\n%s", a, b)
+			}
+		})
+	}
+}
+
+// shape is the columns, keys and rights of both tables, without the name of the service.
+func (d database) shape(t *testing.T) string {
+	t.Helper()
 	const shape = `SELECT replace(string_agg(line, E'\n' ORDER BY replace(line, 'NAME_', 'svc_')), 'NAME_', 'svc_') FROM (
 		SELECT concat_ws(' ', c.relname, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull, pg_get_expr(d.adbin, d.adrelid)) AS line
 		FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 LEFT JOIN pg_attrdef d ON (d.adrelid, d.adnum) = (c.oid, a.attnum)
@@ -43,14 +60,7 @@ func TestAConvertedDatabaseIsLikeANewOne(t *testing.T) {
 		WHERE conrelid IN ('processed_event'::regclass, 'inbox_migrations'::regclass)
 		UNION ALL SELECT concat_ws(' ', table_name, grantee, privilege_type) FROM information_schema.role_table_grants
 		WHERE table_name IN ('processed_event', 'inbox_migrations')) x`
-	a := fresh.text(t, strings.ReplaceAll(shape, "NAME", fresh.name))
-	b := converted.text(t, strings.ReplaceAll(shape, "NAME", converted.name))
-	if a != b {
-		t.Errorf("new:\n%s\n\nconverted:\n%s", a, b)
-	}
-	if !strings.Contains(a, "processed_event svc_app INSERT") || strings.Contains(a, "inbox_migrations svc_app") {
-		t.Errorf("rights of the app role:\n%s", a)
-	}
+	return d.text(t, strings.ReplaceAll(shape, "NAME", d.name))
 }
 
 // The platform gives the app role rights on every new table. The package must not depend on that.

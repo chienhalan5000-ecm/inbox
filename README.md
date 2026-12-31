@@ -39,8 +39,8 @@ Its error decides what happens to the message:
 | any other error, or a refusal of PostgreSQL because of the data | the same | 5 attempts in about 3 seconds, then the dead-letter topic |
 | a PostgreSQL that is away, full, or lacks a table or a right | the same | the partition waits; the handler has to do nothing |
 
-Error texts go to the log and the dead letter, so they must not quote the payload. Go hides the values in errors of pgx, not those in
-errors of `strconv` and other packages. NestJS shows only the text of `Unreadable` and `StoreUnavailable`; of every other error it shows
+Error texts go to the log and the dead letter, so they must not quote the payload. Go hides the values in errors of pgx,
+`strconv` and `net/url`, not those in errors of other packages such as `encoding/json`. NestJS shows only the text of `Unreadable` and `StoreUnavailable`; of every other error it shows
 the name, the code and the line. An error line `Event moved to the dead-letter topic` follows the warning `Event goes to the dead-letter topic`.
 The warning alone means that Kafka does not take it, for example because the topic is missing, and the partition waits.
 
@@ -101,7 +101,7 @@ A database that already has the table from a migration of the service stops with
 is lost. It needs the list first, once, as `<svc>_migrate`:
 
     BEGIN;
-    CREATE TABLE IF NOT EXISTS inbox_migrations (LIKE schema_migrations INCLUDING ALL);
+    CREATE TABLE IF NOT EXISTS inbox_migrations (version varchar PRIMARY KEY);
     INSERT INTO inbox_migrations VALUES ('20261224000001');
     REVOKE ALL ON inbox_migrations FROM PUBLIC, <svc>_app;
     COMMIT;
