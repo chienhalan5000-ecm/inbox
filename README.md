@@ -69,7 +69,7 @@ The Kafka user of the service needs Read on the topics, Read on the groups `<svc
 The consumer calls `inbox_cleanup()` at its start and every hour, in the background. Each call deletes at most 5,000 rows, and one worker at a time
 does it. The service itself can read and add rows of `processed_event`, not change or delete them. Look for the warning
 `old rows of processed_event not deleted`: the events go on, but the table grows until the cause is gone. The 30 days are in the function, so another
-number is a new migration, and never below what the topics keep.
+number is a new migration, and never below what the topics keep. What it costs: `bench/RESULTS.md`.
 
 ## Watch
 
@@ -150,5 +150,7 @@ Docker is enough, on the PC, in a copy of this repo that belongs to user 10001. 
     test/run.sh go test -race ./...     # the Go consumer and the table
     test/run.sh npm run format
     test/run.sh down
+
+`bench/run.sh` measures what the cleanup costs the events that are handled meanwhile. Nothing else may run on the machine then.
 
 Elsewhere `up` needs `GO_PLATFORM_KEY`, the deploy key of `go-platform`, and `NODE_AUTH_TOKEN`, a token that reads GitHub Packages.
