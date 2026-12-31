@@ -277,10 +277,7 @@ test('what PostgreSQL refuses because of the data goes to the dead-letter topic'
   const found = (await deadLetters()).map(
     ({ key, headers }) => `${key} ${/code (\w+)/.exec(headers.dlq_reason!)?.[1]}`,
   );
-  assert.deepEqual(
-    found.sort(),
-    codes.map((code) => `${code} ${code}`).sort(),
-  );
+  assert.deepEqual(found.sort(), codes.map((code) => `${code} ${code}`).sort());
 });
 
 test('an event waits while PostgreSQL does not answer, and is stored once when its COMMIT had no answer', async () => {
