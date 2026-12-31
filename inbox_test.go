@@ -26,10 +26,26 @@ func TestDecodeAcceptsNewFields(t *testing.T) {
 	}
 }
 
-func TestDecodeDoesNotQuoteTheKeyOfAMap(t *testing.T) {
-	var into struct{ Phones map[string]int }
-	err := (Event{payload: []byte(`{"phones":{"0901234567":"x"}}`)}).Decode(&into)
-	if !errors.Is(err, ErrUnreadable) || strings.Contains(err.Error(), "0901234567") {
-		t.Errorf("error %v, want ErrUnreadable without the key", err)
+// The path of a wrong value names the field for the person who reads the log, but the key of a map is content.
+func TestDecodeSaysWhereButNotWhat(t *testing.T) {
+	var fields struct {
+		Version int
+		Phones  map[string]int
+	}
+	var phones map[string]int
+	for _, c := range []struct {
+		payload string
+		into    any
+		want    string
+	}{
+		{`{"Version":"0901234567"}`, &fields, `field "Version"`},
+		{`{"Phones":{"0901234567":"x"}}`, &fields, `field "Phones"`},
+		{`{"0901234567":"x"}`, &phones, "at byte"},
+		{`["0901234567"]`, &fields, "at byte"},
+	} {
+		err := (Event{payload: []byte(c.payload)}).Decode(c.into)
+		if !errors.Is(err, ErrUnreadable) || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), "0901234567") {
+			t.Errorf("%s: %v, want %q and nothing of the content", c.payload, err, c.want)
+		}
 	}
 }

@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,8 +71,12 @@ func (e Event) Decode(into any) error {
 	case errors.As(err, &syntax):
 		return fmt.Errorf("%w: payload: not valid JSON at byte %d", ErrUnreadable, syntax.Offset)
 	case errors.As(err, &field):
-		// Not field.Field: for a map it holds the key, which is content.
-		return fmt.Errorf("%w: payload: wrong type at byte %d", ErrUnreadable, field.Offset)
+		// The path can hold the key of a map, which is content. Its first part is a field that a struct declares.
+		where := ""
+		if name, _, _ := strings.Cut(field.Field, "."); name != "" && reflect.TypeOf(into).Elem().Kind() == reflect.Struct {
+			where = fmt.Sprintf("field %q: ", name)
+		}
+		return fmt.Errorf("%w: payload: %swrong type at byte %d", ErrUnreadable, where, field.Offset)
 	default:
 		return fmt.Errorf("%w: payload: a field has a value that is not allowed", ErrUnreadable)
 	}
