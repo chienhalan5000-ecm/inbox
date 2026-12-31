@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the tests in containers; needs Docker only. From any directory:
 #   test/run.sh up             start PostgreSQL, Kafka, Go and Node.js, download the modules and packages
-#   test/run.sh check          format, vet, staticcheck, go.mod, known vulnerabilities, all of the npm package, released migrations
+#   test/run.sh exec <command> run a command in the Go container; the shared checks of the CI use it: ../infra/ci/go/check.sh
+#   test/run.sh check          all of the npm package, released migrations
 #   test/run.sh go <args>      the go command, for example: go test -race ./...
 #   test/run.sh tidy           go mod tidy, with access to go-platform; the folder must belong to user 10001
 #   test/run.sh npm <args>     npm, for example: npm run format
@@ -55,13 +56,11 @@ up)
   acl --operation Write --topic sample.dlq
   acl --operation Read --group sample. --resource-pattern-type prefixed
   ;;
+exec)
+  shift
+  in_go "$@"
+  ;;
 check)
-  unformatted=$(in_go gofmt -l .)
-  [ -z "$unformatted" ] || { echo "not formatted: $unformatted" >&2; exit 1; }
-  in_go go vet ./...
-  in_go go mod tidy -diff
-  in_go go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
-  in_go go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
   sample_database
   docker exec -e APP_DATABASE_URL inbox-test-node-1 npm run check
   # dbmate does not run a file again, so a released one must stay as it is. git runs in the container, as the owner of the folder;
@@ -90,7 +89,7 @@ down)
   rm -rf .run
   ;;
 *)
-  sed -n '2,8s/^# *//p' "$0" >&2
+  sed -n '2,9s/^# *//p' "$0" >&2
   exit 2
   ;;
 esac
