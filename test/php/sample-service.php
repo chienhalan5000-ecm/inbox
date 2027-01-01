@@ -113,7 +113,13 @@ if ($cleanupInterval !== '') {
 pcntl_async_signals(true);
 pcntl_signal(SIGTERM, $consumer->stop(...));
 
-$consumer->run(function () use ($consumer, $exporter) {
+$consumer->run(function () use ($consumer, $exporter, $marker) {
+    if (file_exists("{$marker}.slow")) { // like a trace collector that does not answer
+        Log::info('slow');
+        for ($end = microtime(true) + 2; microtime(true) < $end;) {
+            usleep(50_000); // a signal ends one usleep
+        }
+    }
     $spans = array_map(fn ($span) => ['trace' => $span->getTraceId(), 'parent' => $span->getParentSpanId(), 'name' => $span->getName()], $exporter->getSpans());
     Log::info('second', ['ready' => $consumer->ready(), 'spans' => $spans, 'peak_kb' => (int) preg_replace('/.*VmHWM:\s+(\d+).*/s', '$1', (string) file_get_contents('/proc/self/status'))]);
 });

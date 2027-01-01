@@ -223,6 +223,7 @@ final class ConsumerTest extends TestCase
         $this->assertSame(0, $worker->stop());
         $this->assertLessThan(10, microtime(true) - $start);
         $this->assertSame(1, $worker->last('ended')['threads']);
+        $this->assertFalse($worker->last('second')['ready'], 'it has left the group');
         $this->assertSame('a1', $this->stored());
         $this->assertSame([1, 1], [$this->end(0) - $this->committed(0), $this->end(1) - $this->committed(1)]);
 
@@ -233,6 +234,23 @@ final class ConsumerTest extends TestCase
         $this->assertLessThan(10, microtime(true) - $start, 'the first worker has left the group, so nobody waits for it');
         $this->assertSame(['a1 a2', 'b1'], [$this->stored('a'), $this->stored('b')]);
         $worker->stop();
+    }
+
+    public function test_sigterm_between_two_events_begins_no_retry(): void
+    {
+        $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'wait for the marker']);
+        $worker = $this->worker();
+        $this->waitUntil(fn () => (bool) $worker->lines('Event waits'), 'an event that waits');
+        touch("{$this->marker}.slow");
+        try {
+            $this->waitUntil(fn () => (bool) $worker->lines('slow'), 'the slow function');
+            touch($this->marker); // the next attempt would store it
+            $this->assertSame(0, $worker->stop());
+        } finally {
+            unlink("{$this->marker}.slow");
+        }
+        $this->assertSame('', $this->stored());
+        $this->assertSame(1, $this->end(0) - $this->committed(0));
     }
 
     public function test_sigterm_during_a_retry_begins_no_other_event(): void
