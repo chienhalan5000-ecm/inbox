@@ -55,10 +55,6 @@ services:
       GOCACHE: /go/cache
       GOFLAGS: -buildvcs=false -count=1 # a cached result would hide a changed migration, which is no Go file
       GOTOOLCHAIN: local
-      GOPRIVATE: github.com/chienhalan5000-ecm/go-platform
-      GIT_CONFIG_COUNT: 1 # the private repo is read over SSH, with its deploy key, see test/run.sh
-      GIT_CONFIG_KEY_0: url.ssh://git@github.com/chienhalan5000-ecm/go-platform.insteadOf
-      GIT_CONFIG_VALUE_0: https://github.com/chienhalan5000-ecm/go-platform
       TEST_PG_HOST: postgres
       TEST_PG_PASSWORD: ${TEST_PG_PASSWORD:?}
       TEST_KAFKA_ADMIN: kafka:9091
