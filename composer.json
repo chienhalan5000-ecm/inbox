@@ -1,0 +1,50 @@
+{
+    "name": "chienhalan5000-ecm/inbox",
+    "description": "The Kafka consumer of the ECM services on Laravel and its table processed_event.",
+    "type": "library",
+    "license": "proprietary",
+    "require": {
+        "php": "~8.5.0",
+        "ext-rdkafka": "^6.0",
+        "illuminate/database": "^13.0",
+        "illuminate/support": "^13.0",
+        "open-telemetry/api": "^1.0"
+    },
+    "require-dev": {
+        "ext-pcntl": "*",
+        "ext-pdo_pgsql": "*",
+        "ext-posix": "*",
+        "illuminate/events": "^13.0",
+        "laravel/pint": "^1.33",
+        "open-telemetry/sdk": "^1.21",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^13.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "Ecm\\Inbox\\": "php/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Ecm\\Inbox\\Test\\": "test/php/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit --bootstrap .vendor/autoload.php --fail-on-all-issues --do-not-record-test-run-history test/php",
+        "check": [
+            "pint --test php test/php",
+            "phpstan analyse --level 8 --no-progress --memory-limit=1G php test/php",
+            "@test"
+        ]
+    },
+    "config": {
+        "allow-plugins": {
+            "php-http/discovery": false,
+            "tbachert/spi": false
+        },
+        "process-timeout": 0,
+        "sort-packages": true,
+        "vendor-dir": ".vendor"
+    }
+}
