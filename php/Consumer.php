@@ -134,7 +134,7 @@ final class Consumer
             // One at a time, so that a signal and the second above never wait for all partitions.
             uasort($this->waiting, fn (array $a, array $b): int => $a['due'] <=> $b['due']);
             $next = reset($this->waiting);
-            if ($next && self::now() >= $next['due']) {
+            if (! $this->stopping && $next && self::now() >= $next['due']) {
                 $this->work($next);
                 $next = null;
             }
@@ -149,6 +149,7 @@ final class Consumer
         // Commits, leaves the group and ends the threads of the client. Not close(): php-rdkafka 6.0.5 then forgets the client without ending
         // its threads, and about every tenth process crashed at its end (exit code 139).
         unset($this->kafka);
+        $this->joined = false; // rebalance() is not called for this
         if ($everySecond) {
             $everySecond();
         }

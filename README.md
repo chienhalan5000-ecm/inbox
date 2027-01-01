@@ -105,16 +105,16 @@ until `nest-platform` exports metrics. Laravel does not count: look for the erro
 
 **Go**, from the git tag:
 
-    go get github.com/chienhalan5000-ecm/inbox@v0.1.3 && go mod tidy
+    go get github.com/chienhalan5000-ecm/inbox@v0.1.4 && go mod tidy
 
 **NestJS**, from GitHub Packages. `.npmrc`, the workflows and the Dockerfile are the same as for `nest-platform`, see its README:
 
-    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.3
+    npm install --save-exact @chienhalan5000-ecm/inbox@0.1.4
 
 **Laravel**, from the git tag. `composer.json` names this repository with `"type": "git"`, like `outbox`, and the image needs the extension
 `rdkafka` 6 (`install-php-extensions rdkafka-6.0.5`):
 
-    composer require chienhalan5000-ecm/inbox:0.1.3
+    composer require chienhalan5000-ecm/inbox:0.1.4
 
 ### Give a new service access
 
@@ -155,9 +155,9 @@ the step is done.
 
 ## Release
 
-1. In the pull request raise `version`: `test/run.sh npm version 0.1.4 --no-git-tag-version`. While it starts with 0, the second number is for a
+1. In the pull request raise `version`: `test/run.sh npm version 0.1.5 --no-git-tag-version`. While it starts with 0, the second number is for a
    change that a service has to react to, the third for everything else.
-2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.4 -m "What changed" origin/main && git push origin v0.1.4`. CI runs
+2. After the merge tag that commit: `git fetch origin && git tag -a v0.1.5 -m "What changed" origin/main && git push origin v0.1.5`. CI runs
    the tests again and publishes the npm package. Go and Composer read the tag.
 3. Every service takes it by a pull request of its own.
 
