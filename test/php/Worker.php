@@ -4,7 +4,7 @@ namespace Ecm\Inbox\Test;
 
 use PHPUnit\Framework\Assert;
 
-/** The process of worker.php. */
+/** The process of sample-service.php. */
 final class Worker
 {
     /** @var resource */
@@ -19,7 +19,7 @@ final class Worker
     {
         $this->log = (string) tempnam('/tmp', 'worker');
         $process = proc_open(
-            ['php', '-d', 'memory_limit=32M', __DIR__.'/worker.php', $type, $marker, $cleanupInterval],
+            ['php', '-d', 'memory_limit=32M', __DIR__.'/sample-service.php', $type, $marker, $cleanupInterval],
             [1 => ['file', $this->log, 'a'], 2 => ['file', $this->log, 'a']],
             $pipes,
         );

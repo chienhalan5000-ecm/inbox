@@ -78,8 +78,11 @@ time, which the other two do not:
 - While a handler runs, the other partitions wait for it, and so does the function above. An event that waits for its next attempt holds up nobody else.
 - Kafka not taking a dead letter stops the worker for up to 2.5 seconds at each attempt, about every 5 seconds.
 - A PostgreSQL that is silent without closing its connections stops the worker until the connection fails. Set the `keepalives` of libpq and a
-  connect timeout in `config/database.php`, as `seller` does. After 5 minutes of silence the group gives the partitions to another worker, and the same event is still stored once.
+  connect timeout in `config/database.php`, as `seller` does. After 5 minutes of silence it leaves the group and joins again by itself, and the event is still stored once.
+- SIGTERM while Kafka is away can take longer than the 10 seconds of Docker, which then kills the worker. Nothing is lost: what was not committed comes again.
 - A handler must leave the transaction as it found it. `DB::transaction` inside it is fine.
+- An event that ends the process, for example because its handler needs more than `memory_limit`, comes again after the restart, and again. It holds up
+  its partition until the handler is repaired.
 - After an outage the connection is a new one (`DB::purge`), so a handler must not keep a connection object between events.
 
 The Kafka user of the service needs Read on the topics, Read on the groups `<svc>.` and Write on `<svc>.dlq`: `infra/compose/tools/model.py`.

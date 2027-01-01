@@ -73,6 +73,24 @@ $handler = function (Event $event) use ($store, $events, $marker): bool {
             } catch (PDOException) {
             }
             break;
+        case 'lose the connection in the transaction':
+            if (! file_exists($marker)) {
+                touch($marker);
+                DB::statement("SET LOCAL idle_in_transaction_session_timeout = '100ms'");
+                usleep(500_000);
+            }
+            break;
+        case 'lose the connection after the transaction':
+            DB::statement("SET idle_session_timeout = '100ms'");
+            break;
+        case 'wrap an outage':
+            DB::statement("SET LOCAL statement_timeout = '50ms'");
+            try {
+                DB::select('SELECT pg_sleep(1)');
+            } catch (PDOException $e) {
+                throw new RuntimeException('not stored', previous: $e);
+            }
+            break;
         case 'leave a transaction open':
             DB::beginTransaction();
             break;

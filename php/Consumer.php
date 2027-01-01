@@ -247,6 +247,7 @@ final class Consumer
         try {
             DB::beginTransaction();
         } catch (Throwable $error) {
+            DB::purge(); // Laravel knows a lost connection only by the text of its error. One that it misses would stay for ever
             throw new StoreUnavailable('no connection to PostgreSQL', previous: $error);
         }
 
@@ -268,7 +269,7 @@ final class Consumer
                 $error = new StoreUnavailable('the connection to PostgreSQL was lost', previous: $lost);
             }
             if (self::isOutage($error)) {
-                DB::purge(); // the next attempt connects again
+                DB::purge();
             }
             throw $error;
         }
@@ -356,7 +357,6 @@ final class Consumer
         try {
             $rows = (int) DB::scalar('SELECT public.inbox_cleanup()');
         } catch (Throwable $error) {
-            DB::purge();
             Log::warning('Old rows of processed_event not deleted, will retry',
                 ['reason' => self::describe($error), 'retry_in_ms' => (int) ($this->cleanupInterval * 1000)]);
         }

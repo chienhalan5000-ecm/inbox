@@ -130,6 +130,7 @@ final class ConsumerTest extends TestCase
         }
         $this->send(0, ['key' => 'a', 'version' => 7], headers: ['type' => '']);
         $this->send(0, null, null, null); // no key, value or header at all
+        $this->send(0, str_repeat('x', 1_000_000)); // the largest that the relay sends
         $this->send(0, ['key' => 'a', 'version' => 8]);
         $this->send(1, ['key' => 'b', 'version' => 1]);
 
@@ -143,12 +144,13 @@ final class ConsumerTest extends TestCase
 
         $found = $this->deadLetters($letters);
         $reasons = array_map(fn (Message $letter) => $letter->headers['dlq_reason'], $found);
-        $this->assertMatchesRegularExpression('/^RuntimeException at .+worker\.php:\d+$/', $reasons[0]);
-        $this->assertMatchesRegularExpression('/^Illuminate\S+ SQLSTATE 23514 constraint item_version_check at .+worker\.php:\d+$/', $reasons[1]);
+        $this->assertMatchesRegularExpression('/^RuntimeException at .+sample-service\.php:\d+$/', $reasons[0]);
+        $this->assertMatchesRegularExpression('/^Illuminate\S+ SQLSTATE 23514 constraint item_version_check at .+sample-service\.php:\d+$/', $reasons[1]);
         $this->assertStringStartsWith('LogicException', $reasons[2]);
         $version = 'header version is missing or not an integer from 1 to 2^53-1';
         $this->assertSame(['the key is not known', 'the value is not a JSON object', 'header event_id is missing or not a UUID',
-            $version, $version, $version, $version, 'header type is missing', 'header type is missing'], array_slice($reasons, 3));
+            $version, $version, $version, $version, 'header type is missing', 'header type is missing',
+            'the value is not a JSON object'], array_slice($reasons, 3));
 
         $this->assertSame(json_encode($fail), $found[0]->payload);
         $this->assertSame('key', $found[0]->key);
@@ -201,14 +203,30 @@ final class ConsumerTest extends TestCase
         $worker->stop();
     }
 
+    public function test_a_connection_that_dies_is_replaced(): void
+    {
+        $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'lose the connection in the transaction']);
+        $this->send(0, ['key' => 'a', 'version' => 2, 'do' => 'lose the connection after the transaction']);
+        $worker = $this->worker();
+        $this->waitForStored('a1 a2');
+        sleep(1);
+        $this->send(0, ['key' => 'a', 'version' => 3]);
+        $this->waitForStored('a1 a2 a3');
+        $this->assertSame(0, $worker->stop());
+        $this->assertAllCommitted();
+    }
+
     public function test_an_error_that_the_handler_hides_does_not_lose_the_event(): void
     {
         $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'hide an error']);
         $worker = $this->worker();
         $this->waitUntil(fn () => count($worker->lines('Event waits for an outage to end')) >= 2, 'the event waits');
         $this->assertStringContainsString('SQLSTATE 25P02', $worker->lines('Event waits')[0]['reason']);
+        $this->send(1, ['key' => 'b', 'version' => 1, 'do' => 'wrap an outage']);
+        $this->waitUntil(fn () => str_contains($worker->last('Event ')['reason'], 'RuntimeException'), 'the wrapped error');
+        $this->assertSame([], $worker->lines('Event failed'));
         $this->assertSame(0, $worker->stop());
-        $this->assertSame(1, $this->end(0) - $this->committed(0));
+        $this->assertSame([1, 1], [$this->end(0) - $this->committed(0), $this->end(1) - $this->committed(1)]);
     }
 
     public function test_a_partition_that_goes_away_while_it_waits_and_comes_back_is_read(): void
@@ -288,7 +306,7 @@ final class ConsumerTest extends TestCase
         touch($this->marker);
         $this->waitUntil(fn () => str_ends_with($this->stored('a'), 'a41'), 'the partition that waited');
         $worker->stop();
-        $this->assertLessThan(128 * 1024, $worker->last('second')['peak_kb']);
+        $this->assertLessThan(64 * 1024, $worker->last('second')['peak_kb']);
     }
 
     private function worker(string $cleanupInterval = ''): Worker
