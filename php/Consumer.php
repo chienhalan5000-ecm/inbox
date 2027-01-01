@@ -43,7 +43,11 @@ final class Consumer
 
     private const int LETTER_TIMEOUT = 2_000; // ms. Nothing else is handled meanwhile
 
-    private readonly KafkaConsumer $kafka;
+    private KafkaConsumer $kafka;
+
+    private ?Producer $producer = null;
+
+    private ?int $delivery = null;
 
     /** @var array<string, Work> the event that waits, by partition; the partition is paused */
     private array $waiting = [];
@@ -142,7 +146,9 @@ final class Consumer
             }
         }
 
-        $this->kafka->close();
+        // Commits, leaves the group and ends the threads of the client. Not close(): php-rdkafka 6.0.5 then forgets the client without ending
+        // its threads, and about every tenth process crashed at its end (exit code 139).
+        unset($this->kafka);
         if ($everySecond) {
             $everySecond();
         }
@@ -298,14 +304,16 @@ final class Consumer
             $pause = 0;
             Log::warning('Event goes to the dead-letter topic', $about);
         } else {
-            $pause = min(self::FIRST_PAUSE * 2 ** ($count - 1), self::LONGEST_PAUSE) * random_int(500, 1000) / 1000;
+            // A dead letter that fails costs all partitions two seconds, so it always gets the longest pause.
+            $pause = $work['reason'] !== null ? self::LONGEST_PAUSE : min(self::FIRST_PAUSE * 2 ** ($count - 1), self::LONGEST_PAUSE);
+            $pause *= random_int(500, 1000) / 1000;
             Log::warning($outage ? 'Event waits for an outage to end' : 'Event failed, will try again',
                 $about + ['retry_in_ms' => (int) ($pause * 1000)]);
         }
 
         $work['due'] = self::now() + $pause;
         if ($work['reason'] !== null && $pause) {
-            // Each failed letter costs all partitions two seconds, so the others do not try before this pause is over, and then they go first.
+            // The other letters do not try before this pause is over, and then they go first.
             foreach ($this->waiting as $name => $other) {
                 if ($other['reason'] !== null) {
                     $this->waiting[$name]['due'] = max($other['due'], $work['due']);
@@ -322,19 +330,11 @@ final class Consumer
     /** Sends the message as it is and adds why and from where. */
     private function deadLetter(Message $message, string $reason): void
     {
-        // A new producer for each attempt. A report that comes too late can then not count for the letter of another event, and an
-        // error that is final for one producer ends with it.
-        $conf = $this->settings([
-            'enable.idempotence' => 'true',
-            'message.timeout.ms' => (string) self::LETTER_TIMEOUT,
-            // The relay sends up to 1,000,012 bytes, and a dead letter has more headers. Kafka takes 1,048,588.
-            'message.max.bytes' => '1048576',
-        ]);
-        $delivery = RD_KAFKA_RESP_ERR__TIMED_OUT;
-        $conf->setDrMsgCb(function (Producer $producer, Message $letter) use (&$delivery): void {
-            $delivery = $letter->err;
-        });
-        $producer = new Producer($conf);
+        // Only a producer that has delivered its letter is used again. A report that comes too late can then not count for the letter
+        // of another event, and an error that is final for one producer ends with it.
+        $producer = $this->producer ?? $this->newProducer();
+        $this->producer = null;
+        $this->delivery = null;
         $producer->newTopic("{$this->service}.dlq")->producev(RD_KAFKA_PARTITION_UA, 0, $message->payload, $message->key, [
             ...$message->headers,
             'dlq_reason' => $reason,
@@ -343,10 +343,28 @@ final class Consumer
             'dlq_offset' => (string) $message->offset,
         ]);
         $producer->flush(self::LETTER_TIMEOUT + 500);
+        /** @var ?int $delivery the callback has set it */
+        $delivery = $this->delivery;
         if ($delivery !== RD_KAFKA_RESP_ERR_NO_ERROR) {
-            throw new StoreUnavailable('Kafka does not take the dead letter: '.rd_kafka_err2str($delivery));
+            throw new StoreUnavailable('Kafka does not take the dead letter: '.rd_kafka_err2str($delivery ?? RD_KAFKA_RESP_ERR__TIMED_OUT));
         }
+        $this->producer = $producer;
         Log::error('Event moved to the dead-letter topic', self::about($message) + ['reason' => $reason]);
+    }
+
+    private function newProducer(): Producer
+    {
+        $conf = $this->settings([
+            'enable.idempotence' => 'true',
+            'message.timeout.ms' => (string) self::LETTER_TIMEOUT,
+            // The relay sends up to 1,000,012 bytes, and a dead letter has more headers. Kafka takes 1,048,588.
+            'message.max.bytes' => '1048576',
+        ]);
+        $conf->setDrMsgCb(function (Producer $producer, Message $letter): void {
+            $this->delivery = $letter->err;
+        });
+
+        return new Producer($conf);
     }
 
     /**

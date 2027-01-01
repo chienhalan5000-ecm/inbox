@@ -177,10 +177,9 @@ final class ConsumerTest extends TestCase
         $this->send(1, ['key' => 'b', 'version' => 2, 'do' => 'unreadable']);
         $this->waitUntil(fn () => $worker->last('Event waits')['partition'] === 1, 'the second dead letter fails');
         $first = count($worker->lines('Event waits'));
-        $this->waitUntil(fn () => count($worker->lines('Event waits')) >= $first + 5, 'the short pauses are over');
-        $this->waitUntil(fn () => count($worker->lines('Event waits')) >= $first + 8, 'more attempts');
+        $this->waitUntil(fn () => count($worker->lines('Event waits')) >= $first + 3, 'more attempts');
         $seconds = array_map(fn (string $log) => substr_count($log, '"second"'), explode('Event waits', $worker->output()));
-        $this->assertGreaterThanOrEqual(2, min([5, ...array_slice($seconds, $first + 5, 3)]), 'seconds between two attempts');
+        $this->assertGreaterThanOrEqual(2, min([5, ...array_slice($seconds, $first, 3)]), 'seconds between two attempts');
 
         self::ask('dlq-create');
         $this->waitForStored('b1 a2');
@@ -223,6 +222,7 @@ final class ConsumerTest extends TestCase
         $start = microtime(true);
         $this->assertSame(0, $worker->stop());
         $this->assertLessThan(10, microtime(true) - $start);
+        $this->assertSame(1, $worker->last('ended')['threads']);
         $this->assertSame('a1', $this->stored());
         $this->assertSame([1, 1], [$this->end(0) - $this->committed(0), $this->end(1) - $this->committed(1)]);
 

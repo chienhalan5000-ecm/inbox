@@ -117,4 +117,5 @@ $consumer->run(function () use ($consumer, $exporter) {
     $spans = array_map(fn ($span) => ['trace' => $span->getTraceId(), 'parent' => $span->getParentSpanId(), 'name' => $span->getName()], $exporter->getSpans());
     Log::info('second', ['ready' => $consumer->ready(), 'spans' => $spans, 'peak_kb' => (int) preg_replace('/.*VmHWM:\s+(\d+).*/s', '$1', (string) file_get_contents('/proc/self/status'))]);
 });
-Log::info('ended');
+// With a thread of the Kafka client left, the process can crash at its end.
+Log::info('ended', ['threads' => (int) preg_replace('/.*Threads:\s+(\d+).*/s', '$1', (string) file_get_contents('/proc/self/status'))]);
