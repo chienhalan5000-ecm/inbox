@@ -79,6 +79,23 @@ services:
     volumes: [..:/src]
     mem_limit: 2g
 
+  php:
+    build: php
+    image: ecm-dev/inbox-test-php
+    user: ${OWNER:?}
+    command: [sleep, infinity]
+    entrypoint: []
+    init: true
+    working_dir: /src
+    environment:
+      COMPOSER_HOME: /tmp/composer
+      HOME: /tmp
+      TEST_KAFKA_ADMIN: kafka:9091
+      TEST_KAFKA_PASSWORD: ${TEST_KAFKA_PASSWORD:?}
+    volumes: [..:/src]
+    mem_limit: 2g
+    healthcheck: { test: [CMD, php, -v], interval: 30s, start_period: 30s, start_interval: 1s }
+
 volumes:
   pgdata:
   go:

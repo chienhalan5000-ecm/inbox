@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # test/run.sh up, check, go test -race: the consumers for Go and NestJS and the table.
+  # test/run.sh up, check, go test -race: the consumers for Go, NestJS and Laravel and the table.
   check:
     permissions:
       contents: read
