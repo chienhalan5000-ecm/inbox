@@ -173,11 +173,43 @@ final class ConsumerTest extends TestCase
         sleep(2); // longer than the interval of commits
         $this->assertSame($waiting, $this->committed(0));
 
+        // A second one. After each attempt there is a pause for the good events, however many letters wait.
+        $this->send(1, ['key' => 'b', 'version' => 2, 'do' => 'unreadable']);
+        $this->waitUntil(fn () => $worker->last('Event waits')['partition'] === 1, 'the second dead letter fails');
+        $first = count($worker->lines('Event waits'));
+        $this->waitUntil(fn () => count($worker->lines('Event waits')) >= $first + 5, 'the short pauses are over');
+        $this->waitUntil(fn () => count($worker->lines('Event waits')) >= $first + 8, 'more attempts');
+        $seconds = array_map(fn (string $log) => substr_count($log, '"second"'), explode('Event waits', $worker->output()));
+        $this->assertGreaterThanOrEqual(2, min([5, ...array_slice($seconds, $first + 5, 3)]), 'seconds between two attempts');
+
         self::ask('dlq-create');
         $this->waitForStored('b1 a2');
+        $this->waitUntil(fn () => count($worker->lines('Event moved')) === 2, 'both dead letters');
         $this->assertSame(0, $worker->stop());
         $this->assertAllCommitted();
-        $this->assertCount(1, $this->deadLetters(0));
+        $this->assertCount(2, $this->deadLetters(0));
+    }
+
+    /**
+     * Kafka answers the producer with an error that is final for it, so only a new producer can go on. The same new producer
+     * keeps the late report of one dead letter away from the next one.
+     */
+    public function test_a_dead_letter_arrives_when_the_right_to_write_it_comes_later(): void
+    {
+        self::ask('dlq-forbid');
+        try {
+            $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'unreadable']);
+            $this->send(0, ['key' => 'a', 'version' => 2]);
+            $worker = $this->worker();
+            $this->waitUntil(fn () => count($worker->lines('Event waits for an outage to end')) >= 2, 'the dead letter fails');
+            $this->assertSame('', $this->stored());
+        } finally {
+            self::ask('dlq-allow');
+        }
+        $this->waitForStored('a2');
+        $this->assertCount(1, $worker->lines('Event moved'));
+        $this->assertSame(0, $worker->stop());
+        $this->assertAllCommitted();
     }
 
     public function test_sigterm_finishes_the_running_event_within_10_seconds(): void
@@ -201,6 +233,36 @@ final class ConsumerTest extends TestCase
         $this->assertLessThan(10, microtime(true) - $start, 'the first worker has left the group, so nobody waits for it');
         $this->assertSame(['a1 a2', 'b1'], [$this->stored('a'), $this->stored('b')]);
         $worker->stop();
+    }
+
+    public function test_sigterm_during_a_retry_begins_no_other_event(): void
+    {
+        $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'take 2 seconds and fail']);
+        $worker = $this->worker();
+        $this->waitUntil(fn () => count($worker->lines('started')) === 2, 'the second attempt');
+        $this->send(1, ['key' => 'b', 'version' => 1]);
+        usleep(500_000);
+        $this->assertSame(0, $worker->stop());
+        $this->assertSame('', $this->stored());
+        $this->assertSame([1, 1], [$this->end(0) - $this->committed(0), $this->end(1) - $this->committed(1)]);
+    }
+
+    public function test_two_workers_with_the_same_event_store_it_once(): void
+    {
+        $workers = [$this->worker(), $this->worker()];
+        foreach ($workers as $worker) {
+            $this->waitUntil(fn () => array_column($worker->lines('Joined the group'), 'partitions')
+                && count($worker->last('Joined the group')['partitions']) === 1, 'one partition each');
+        }
+        $id = self::uuid();
+        $this->send(0, ['key' => 'a', 'version' => 1, 'do' => 'take 3 seconds'], $id);
+        $this->send(1, ['key' => 'a', 'version' => 1, 'do' => 'take 3 seconds'], $id);
+        $this->waitForStored('a1');
+        sleep(1);
+        $this->assertSame([0, 0], [$workers[0]->stop(), $workers[1]->stop()]);
+        $this->assertSame('a1', $this->stored());
+        $this->assertAllCommitted();
+        $this->assertCount(1, [...$workers[0]->lines('started'), ...$workers[1]->lines('started')]);
     }
 
     public function test_a_connection_that_dies_is_replaced(): void

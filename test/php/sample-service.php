@@ -58,6 +58,10 @@ $handler = function (Event $event) use ($store, $events, $marker): bool {
             Log::info('started');
             DB::select('SELECT pg_sleep(3)');
             break;
+        case 'take 2 seconds and fail':
+            Log::info('started');
+            DB::select('SELECT pg_sleep(2)');
+            throw new RuntimeException('no');
         case 'fail':
             throw new RuntimeException($event->payload['secret']);
         case 'unreadable':

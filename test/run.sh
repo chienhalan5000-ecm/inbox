@@ -30,7 +30,7 @@ sample_database() {
   DATABASE_URL=${url/ROLE/migrate} docker exec -e DATABASE_URL inbox-test-go-1 sh migrate.sh
 }
 
-# in_php COMMAND...: with a new database. The tests stop PostgreSQL and take the dead-letter topic away. They have no access to
+# in_php COMMAND...: with a new database. The tests stop PostgreSQL and take the dead-letter topic or the right to write it away. They have no access to
 # Docker, so they ask with a file in .run/ask, which is removed when it is done.
 in_php() {
   local helper
@@ -38,6 +38,8 @@ in_php() {
   rm -f .run/ask/*
   (
     topics() { docker exec inbox-test-kafka-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9091 --topic sample.dlq "$@"; }
+    rights() { docker exec inbox-test-kafka-1 /opt/kafka/bin/kafka-acls.sh --bootstrap-server localhost:9091 --topic sample.dlq \
+      --allow-principal User:sample --operation Write "$@"; }
     while sleep 0.2; do
       for ask in .run/ask/*; do
         case "$ask" in
@@ -45,6 +47,8 @@ in_php() {
         */postgres-start) docker start inbox-test-postgres-1 ;;
         */dlq-delete) topics --delete --if-exists ;;
         */dlq-create) topics --create --if-not-exists ;;
+        */dlq-forbid) rights --remove --force ;;
+        */dlq-allow) rights --add ;;
         *) continue ;;
         esac >/dev/null
         rm -f "$ask"

@@ -76,7 +76,7 @@ Something has to call `app.close()` on SIGTERM: `start` of `nest-platform` does.
 time, which the other two do not:
 
 - While a handler runs, the other partitions wait for it, and so does the function above. An event that waits for its next attempt holds up nobody else.
-- Kafka not taking a dead letter stops the worker for up to 2.5 seconds at each attempt, about every 5 seconds.
+- Kafka not taking a dead letter stops the worker for up to 2.5 seconds at each attempt. After it come up to 5 seconds without one, however many wait.
 - A PostgreSQL that is silent without closing its connections stops the worker until the connection fails. Set the `keepalives` of libpq and a
   connect timeout in `config/database.php`, as `seller` does. After 5 minutes of silence it leaves the group and joins again by itself, and the event is still stored once.
 - SIGTERM while Kafka is away can take longer than the 10 seconds of Docker, which then kills the worker. Nothing is lost: what was not committed comes again.
