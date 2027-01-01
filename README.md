@@ -145,7 +145,7 @@ Never move a tag, and a published version cannot be published again: a mistake g
 Docker is enough, on the PC, in a copy of this repo that belongs to user 10001. The tests use a real PostgreSQL and Kafka.
 
     test/run.sh up
-    ../infra/ci/go/check.sh             # format, vet, staticcheck, go.mod, known vulnerabilities of the Go module, as in CI
+    ../ci/go/check.sh             # format, vet, staticcheck, go.mod, known vulnerabilities of the Go module, as in CI
     test/run.sh check                   # all of the npm package, released migrations
     test/run.sh go test -race ./...     # the Go consumer and the table
     test/run.sh npm run format
