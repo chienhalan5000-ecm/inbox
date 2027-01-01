@@ -13,7 +13,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: chienhalan5000-ecm/infra/.github/workflows/go.yml@v2.0.0
+    uses: chienhalan5000-ecm/ci/.github/workflows/go.yml@v1.0.0
     secrets:
       go_platform_key: ${{ secrets.GO_PLATFORM_KEY }}
       npm_token: ${{ secrets.GITHUB_TOKEN }}
@@ -23,4 +23,4 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: chienhalan5000-ecm/infra/.github/workflows/npm-publish.yml@v2.0.0
+    uses: chienhalan5000-ecm/ci/.github/workflows/npm-publish.yml@v1.0.0

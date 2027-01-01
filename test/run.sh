@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the tests in containers; needs Docker only. From any directory:
 #   test/run.sh up             start PostgreSQL, Kafka, Go and Node.js, download the modules and packages
-#   test/run.sh exec <command> run a command in the Go container; the shared checks of the CI use it: ../infra/ci/go/check.sh
+#   test/run.sh exec <command> run a command in the Go container; the shared checks of the CI use it: ../ci/go/check.sh
 #   test/run.sh check          all of the npm package, released migrations
 #   test/run.sh go <args>      the go command, for example: go test -race ./...
 #   test/run.sh tidy           go mod tidy, with access to go-platform; the folder must belong to user 10001
