@@ -20,7 +20,6 @@ jobs:
     permissions:
       contents: read
       packages: read # for npm_token, which reads nest-platform
-    uses: chienhalan5000-ecm/ci/.github/workflows/go.yml@v1.0.0
+    uses: chienhalan5000-ecm/ci/.github/workflows/go.yml@v2.0.0
     secrets:
-      go_platform_key: ${{ secrets.GO_PLATFORM_KEY }}
       npm_token: ${{ secrets.GITHUB_TOKEN }}

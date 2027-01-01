@@ -3,8 +3,7 @@
 #   test/run.sh up             start PostgreSQL, Kafka, Go and Node.js, download the modules and packages
 #   test/run.sh exec <command> run a command in the Go container; the shared checks of the CI use it: ../ci/go/check.sh
 #   test/run.sh check          all of the npm package, released migrations
-#   test/run.sh go <args>      the go command, for example: go test -race ./...
-#   test/run.sh tidy           go mod tidy, with access to go-platform; the folder must belong to user 10001
+#   test/run.sh go <args>      the go command, for example: go test -race ./...; for go mod tidy the folder must belong to user 10001
 #   test/run.sh npm <args>     npm, for example: npm run format
 #   test/run.sh down           remove exactly what "up" created
 set -euo pipefail
@@ -17,19 +16,8 @@ mkdir -p .run
 dc() { docker compose --env-file .run/env -f test/compose.yml "$@"; }
 in_go() { docker exec inbox-test-go-1 "$@"; }
 
-# download COMMAND...: runs it in the Go container with the deploy key of go-platform, a variable in CI and a file on the PC.
-# There the key is in memory only and gone when the command ends. ssh refuses a key without its last line break, and
-# `gh secret set` drops that one. The public key of github.com is the one on https://api.github.com/meta.
-download() {
-  printf '%s\n' "${platform_key:-$(cat /opt/ecm/secrets/go_platform_key)}" | docker exec -i inbox-test-go-1 sh -ec '
-    umask 077; d=$(mktemp -d /dev/shm/key.XXXX); trap "rm -rf $d" EXIT; cat > "$d/key"
-    echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$d/known_hosts"
-    export GIT_SSH_COMMAND="ssh -i $d/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$d/known_hosts"
-    "$@"' sh "$@"
-}
-platform_key=${GO_PLATFORM_KEY:-}
 npm_token=${NODE_AUTH_TOKEN:-}
-unset GO_PLATFORM_KEY NODE_AUTH_TOKEN # no other command here gets them
+unset NODE_AUTH_TOKEN # no other command here gets it
 
 # A new database as the platform makes it for a service, with the table of this package and one of the sample service.
 sample_database() {
@@ -43,7 +31,7 @@ sample_database() {
 case "${1:-}" in
 up)
   dc up -d --build --wait
-  download go mod download
+  in_go go mod download
   printf '%s' "${npm_token:-$(cat /opt/ecm/secrets/github_packages_read)}" |
     docker exec -i inbox-test-node-1 sh -c 'NODE_AUTH_TOKEN=$(cat) exec npm ci'
   # The password goes through stdin so it does not show in the process list of the host.
@@ -81,15 +69,12 @@ npm)
   sample_database
   docker exec -e APP_DATABASE_URL inbox-test-node-1 "$@"
   ;;
-tidy) # adds what a new import needs; the only other command that may read the private repo
-  download go mod tidy
-  ;;
 down)
   dc down -v --rmi local
   rm -rf .run
   ;;
 *)
-  sed -n '2,9s/^# *//p' "$0" >&2
+  sed -n '2,8s/^# *//p' "$0" >&2
   exit 2
   ;;
 esac

@@ -84,21 +84,14 @@ until `nest-platform` exports metrics.
 
     go get github.com/chienhalan5000-ecm/inbox@v0.1.2 && go mod tidy
 
-This repo and `go-platform` are private, and a deploy key of GitHub opens one repo only. So a service needs one key and one host name per
-repo: copy nothing by hand, see `modules/download.sh`, the `Dockerfile` and `test/run.sh` in `search`.
-
 **NestJS**, from GitHub Packages. `.npmrc`, the workflows and the Dockerfile are the same as for `nest-platform`, see its README:
 
     npm install --save-exact @chienhalan5000-ecm/inbox@0.1.2
 
 ### Give a new service access
 
-- **Go:** on the VPS, `infra/tools/git/deploy-key.sh give <service> go-platform inbox`. It stores `GO_PLATFORM_KEY` and `INBOX_KEY` in the repo of the
-  service, for Actions and for Dependabot. The workflows hand them to the shared ones as `go_platform_key` and `inbox_key`. On the PC the keys
-  are in `/opt/ecm/secrets`; `infra/compose/services/<service>.yaml` names them as build secrets.
+- **Go:** nothing to do, this repo and `go-platform` are public.
 - **NestJS:** the owner adds the repo on the web, in the settings of this package, "Manage Actions access", role Read.
-
-A new private package gets its own key with `deploy-key.sh new <package>`.
 
 ## Run the migrations
 
@@ -153,4 +146,4 @@ Docker is enough, on the PC, in a copy of this repo that belongs to user 10001. 
 
 `bench/run.sh` measures what the cleanup costs the events that are handled meanwhile. Nothing else may run on the machine then.
 
-Elsewhere `up` needs `GO_PLATFORM_KEY`, the deploy key of `go-platform`, and `NODE_AUTH_TOKEN`, a token that reads GitHub Packages.
+Elsewhere `up` needs `NODE_AUTH_TOKEN`, a token that reads GitHub Packages, which asks for one even for a public package.
