@@ -300,19 +300,20 @@ final class Consumer
         $about = self::about($message) + ['reason' => $reason];
 
         if (! $outage && ($error instanceof Unreadable || $count === self::MAX_ATTEMPTS)) {
-            $work['reason'] = $reason;
-            $pause = 0;
             Log::warning('Event goes to the dead-letter topic', $about);
-        } else {
-            // A dead letter that fails costs all partitions two seconds, so it always gets the longest pause.
-            $pause = $work['reason'] !== null ? self::LONGEST_PAUSE : min(self::FIRST_PAUSE * 2 ** ($count - 1), self::LONGEST_PAUSE);
-            $pause *= random_int(500, 1000) / 1000;
-            Log::warning($outage ? 'Event waits for an outage to end' : 'Event failed, will try again',
-                $about + ['retry_in_ms' => (int) ($pause * 1000)]);
+            $this->work(['reason' => $reason] + $work); // at once: a pause of the partition costs half a second
+
+            return;
         }
 
+        // A dead letter that fails costs all partitions two seconds, so it always gets the longest pause.
+        $pause = $work['reason'] !== null ? self::LONGEST_PAUSE : min(self::FIRST_PAUSE * 2 ** ($count - 1), self::LONGEST_PAUSE);
+        $pause *= random_int(500, 1000) / 1000;
+        Log::warning($outage ? 'Event waits for an outage to end' : 'Event failed, will try again',
+            $about + ['retry_in_ms' => (int) ($pause * 1000)]);
+
         $work['due'] = self::now() + $pause;
-        if ($work['reason'] !== null && $pause) {
+        if ($work['reason'] !== null) {
             // The other letters do not try before this pause is over, and then they go first.
             foreach ($this->waiting as $name => $other) {
                 if ($other['reason'] !== null) {
